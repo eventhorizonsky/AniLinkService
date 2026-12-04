@@ -69,16 +69,26 @@ public class BangumiImageController {
         // 1. 新鲜缓存直接出磁盘，完全不碰上游
         Optional<Path> fresh = imageCacheService.findFresh(upstream);
         if (fresh.isPresent()) {
-            return fileResponse(fresh.get(), upstream);
+            return fileResponse(fresh.get(), upstream, false);
         }
 
-        // 2. 无新鲜缓存：尝试回源并落盘
+        // 2. 命中负缓存（近期刚失败过）：不再回源，直接用过期文件或快速失败
+        if (imageCacheService.isNegativeCached(upstream)) {
+            Optional<Path> staleForNegative = imageCacheService.findAny(upstream);
+            if (staleForNegative.isPresent()) {
+                return fileResponse(staleForNegative.get(), upstream, true);
+            }
+            log.debug("图片处于负缓存期，跳过回源：{}", upstream);
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
+        }
+
+        // 3. 无新鲜缓存：尝试回源并落盘
         Optional<Path> fetched = imageCacheService.fetchAndStore(upstream);
         if (fetched.isPresent()) {
-            return fileResponse(fetched.get(), upstream);
+            return fileResponse(fetched.get(), upstream, false);
         }
 
-        // 3. 回源失败：用过期缓存兜底（上游故障不影响已缓存内容）
+        // 4. 回源失败：用过期缓存兜底（上游故障不影响已缓存内容）
         Optional<Path> stale = imageCacheService.findAny(upstream);
         if (stale.isPresent()) {
             log.debug("图片回源失败，使用过期缓存兜底：{}", upstream);
@@ -151,10 +161,6 @@ public class BangumiImageController {
             }
         }
         return false;
-    }
-
-    private ResponseEntity<Resource> fileResponse(Path file, String upstream) {
-        return fileResponse(file, upstream, false);
     }
 
     private ResponseEntity<Resource> fileResponse(Path file, String upstream, boolean stale) {

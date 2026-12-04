@@ -1,0 +1,64 @@
+databaseChangeLog:
+  - changeSet:
+      id: v23-bangumi-image-cache-table
+      author: anilink
+      changes:
+        - createTable:
+            tableName: bangumi_image_cache
+            columns:
+              - column:
+                  name: url_hash
+                  type: VARCHAR(64)
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: origin_url
+                  type: VARCHAR(1000)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: rel_path
+                  type: VARCHAR(500)
+              - column:
+                  name: content_type
+                  type: VARCHAR(100)
+              - column:
+                  name: bytes
+                  type: BIGINT
+              - column:
+                  name: status
+                  type: VARCHAR(16)
+                  defaultValue: OK
+                  constraints:
+                    nullable: false
+              - column:
+                  name: fetched_at
+                  type: TIMESTAMP
+              - column:
+                  name: last_access_at
+                  type: TIMESTAMP
+              - column:
+                  name: hit_count
+                  type: BIGINT
+                  defaultValueNumeric: 0
+              - column:
+                  name: created_at
+                  type: TIMESTAMP
+                  defaultValueComputed: CURRENT_TIMESTAMP
+              - column:
+                  name: updated_at
+                  type: TIMESTAMP
+                  defaultValueComputed: CURRENT_TIMESTAMP
+        - createIndex:
+            tableName: bangumi_image_cache
+            indexName: idx_bic_last_access
+            columns:
+              - column:
+                  name: last_access_at
+        - createIndex:
+            tableName: bangumi_image_cache
+            indexName: idx_bic_status
+            columns:
+              - column:
+                  name: status

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { showAppMessage } from '../../utils/ui-feedback'
 import { getUserRoles } from '../../api/system'
 import {
@@ -7,6 +7,8 @@ import {
   saveSiteConfig,
   testBangumiNetwork as apiTestBangumiNetwork,
   getBangumiImageStats as apiGetBangumiImageStats,
+  startBangumiImagePrefetch as apiStartBangumiImagePrefetch,
+  getBangumiImagePrefetchStatus as apiGetBangumiImagePrefetchStatus,
   clearBangumiImageCache as apiClearBangumiImageCache,
   sendTestEmail as apiSendTestEmail
 } from '../../api/site'
@@ -26,6 +28,9 @@ const testingBangumiNetwork = ref(false)
 const bangumiTestResult = ref(null)
 const bangumiImageStats = ref(null)
 const clearingImageCache = ref(false)
+const prefetchingImages = ref(false)
+const prefetchStatus = ref(null)
+const bangumiImagePrefetchProgress = ref(0)
 
 /** 三个方案的单选卡片定义 */
 const BANGUMI_MODES = [
@@ -289,6 +294,69 @@ const fetchBangumiImageStats = async () => {
   }
 }
 
+/** 启动封面预热并轮询进度 */
+let prefetchTimer = null
+
+const stopPrefetchPolling = () => {
+  if (prefetchTimer) {
+    clearInterval(prefetchTimer)
+    prefetchTimer = null
+  }
+}
+
+const pollPrefetchStatus = async () => {
+  try {
+    const res = await apiGetBangumiImagePrefetchStatus()
+    const data = res?.data || null
+    prefetchStatus.value = data
+    if (data) {
+      bangumiImagePrefetchProgress.value = data.total
+        ? Math.round((data.done / data.total) * 100)
+        : 0
+    }
+    if (!data || data.state === 'DONE' || data.state === 'FAILED') {
+      stopPrefetchPolling()
+      prefetchingImages.value = false
+      if (data?.message) {
+        showAppMessage(data.message, data.state === 'DONE' ? 'success' : 'error')
+      }
+      await fetchBangumiImageStats()
+    }
+  } catch (e) {
+    stopPrefetchPolling()
+    prefetchingImages.value = false
+  }
+}
+
+const startBangumiImagePrefetch = async () => {
+  if (prefetchingImages.value) return
+  prefetchingImages.value = true
+  try {
+    const res = await apiStartBangumiImagePrefetch()
+    if (res?.code === 200) {
+      showAppMessage('预热已启动，正在后台抓取封面', 'success')
+      stopPrefetchPolling()
+      prefetchTimer = setInterval(pollPrefetchStatus, 1500)
+      await pollPrefetchStatus()
+    } else {
+      showAppMessage(res?.msg || '启动失败', 'warning')
+      prefetchingImages.value = false
+    }
+  } catch (error) {
+    showAppMessage(error.response?.data?.msg || '启动失败', 'error')
+    prefetchingImages.value = false
+  }
+}
+
+/** 格式化字节数 */
+const formatBytes = (bytes) => {
+  const n = Number(bytes || 0)
+  if (n < 1024) return `${n} B`
+  if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`
+  if (n < 1073741824) return `${(n / 1048576).toFixed(1)} MB`
+  return `${(n / 1073741824).toFixed(2)} GB`
+}
+
 const clearBangumiImageCache = async () => {
   if (clearingImageCache.value) return
   clearingImageCache.value = true
@@ -345,6 +413,10 @@ onMounted(() => {
   fetchRoleOptions()
   fetchConfig()
   fetchBangumiImageStats()
+})
+
+onBeforeUnmount(() => {
+  stopPrefetchPolling()
 })
 </script>
 
@@ -879,46 +951,140 @@ onMounted(() => {
                 </v-card-text>
               </v-card>
 
-              <!-- 图片缓存状态 -->
-              <v-alert
+              <!-- 图片缓存状态与预热 -->
+              <v-card
                 v-if="form.bangumiImageServing === 'SERVER_CACHE'"
-                type="info"
-                variant="tonal"
-                density="compact"
+                variant="outlined"
+                class="bangumi-cache-card"
               >
-                <div class="d-flex align-center flex-wrap ga-2">
-                  <span class="text-body-2 flex-grow-1">
-                    <template v-if="bangumiImageStats">
-                      已缓存 {{ bangumiImageStats.fileCount }} 张 /
-                      {{ Math.round((bangumiImageStats.totalBytes || 0) / 1048576) }} MB
-                      <span class="text-medium-emphasis">
-                        （{{ bangumiImageStats.cacheDir }}）
+                <v-card-text class="py-3">
+                  <div class="d-flex align-center flex-wrap ga-2 mb-2">
+                    <v-icon color="primary">mdi-database</v-icon>
+                    <strong class="text-body-1">本地图片缓存</strong>
+                    <v-chip
+                      v-if="bangumiImageStats"
+                      size="x-small"
+                      variant="tonal"
+                      color="primary"
+                    >
+                      命中率 {{ bangumiImageStats.sessionHitRate }}%
+                    </v-chip>
+                    <v-spacer />
+                    <v-btn
+                      size="small"
+                      variant="text"
+                      prepend-icon="mdi-refresh"
+                      @click="fetchBangumiImageStats"
+                    >
+                      刷新
+                    </v-btn>
+                    <v-btn
+                      size="small"
+                      color="error"
+                      variant="text"
+                      :loading="clearingImageCache"
+                      :disabled="clearingImageCache"
+                      prepend-icon="mdi-delete-sweep"
+                      @click="clearBangumiImageCache"
+                    >
+                      清空
+                    </v-btn>
+                  </div>
+
+                  <template v-if="bangumiImageStats">
+                    <v-row dense class="mb-2">
+                      <v-col cols="6" sm="3">
+                        <div class="cache-metric">
+                          <div class="cache-metric-value">{{ bangumiImageStats.fileCount }}</div>
+                          <div class="cache-metric-label">缓存文件</div>
+                        </div>
+                      </v-col>
+                      <v-col cols="6" sm="3">
+                        <div class="cache-metric">
+                          <div class="cache-metric-value">{{ formatBytes(bangumiImageStats.trackedBytes) }}</div>
+                          <div class="cache-metric-label">已占用</div>
+                        </div>
+                      </v-col>
+                      <v-col cols="6" sm="3">
+                        <div class="cache-metric">
+                          <div class="cache-metric-value">{{ bangumiImageStats.hotImageCount }}</div>
+                          <div class="cache-metric-label">热图待预热</div>
+                        </div>
+                      </v-col>
+                      <v-col cols="6" sm="3">
+                        <div class="cache-metric">
+                          <div class="cache-metric-value">{{ bangumiImageStats.ttlDays }} 天</div>
+                          <div class="cache-metric-label">有效期</div>
+                        </div>
+                      </v-col>
+                    </v-row>
+
+                    <v-progress-linear
+                      :model-value="bangumiImageStats.usedPercent"
+                      color="primary"
+                      height="6"
+                      rounded
+                      class="mb-1"
+                    />
+                    <div class="text-caption text-medium-emphasis mb-3">
+                      已用 {{ formatBytes(bangumiImageStats.trackedBytes) }} /
+                      {{ bangumiImageStats.maxMb }} MB（{{ bangumiImageStats.usedPercent }}%），
+                      超限将按最久未访问自动回收
+                      <template v-if="bangumiImageStats.failedCount > 0">
+                        · 失败占位 {{ bangumiImageStats.failedCount }} 条
+                      </template>
+                    </div>
+                    <div class="text-caption text-medium-emphasis mb-3 cache-dir">
+                      目录：{{ bangumiImageStats.cacheDir }}
+                    </div>
+                  </template>
+                  <div v-else class="text-body-2 text-medium-emphasis mb-3">
+                    暂无缓存数据，点击「刷新」加载。
+                  </div>
+
+                  <v-alert
+                    type="info"
+                    variant="tonal"
+                    density="compact"
+                    class="mb-2"
+                  >
+                    <div class="d-flex align-center flex-wrap ga-2">
+                      <span class="text-body-2 flex-grow-1">
+                        预热会把追番与已入库番剧的封面提前抓进本地缓存，
+                        之后首页 / 追番页 / 已录入资源即使上游故障也能正常显示。
                       </span>
-                    </template>
-                    <template v-else>点击右侧按钮查看本地图片缓存状态。</template>
-                  </span>
-                  <v-btn
-                    size="small"
-                    variant="text"
-                    :loading="clearingImageCache"
-                    prepend-icon="mdi-refresh"
-                    @click="fetchBangumiImageStats"
-                  >
-                    刷新
-                  </v-btn>
-                  <v-btn
-                    size="small"
-                    color="error"
-                    variant="text"
-                    :loading="clearingImageCache"
-                    :disabled="clearingImageCache"
-                    prepend-icon="mdi-delete-sweep"
-                    @click="clearBangumiImageCache"
-                  >
-                    清空缓存
-                  </v-btn>
-                </div>
-              </v-alert>
+                      <v-btn
+                        color="primary"
+                        size="small"
+                        :loading="prefetchingImages"
+                        :disabled="prefetchingImages"
+                        prepend-icon="mdi-cloud-download-outline"
+                        @click="startBangumiImagePrefetch"
+                      >
+                        {{ prefetchingImages ? '预热中...' : '立即预热' }}
+                      </v-btn>
+                    </div>
+                  </v-alert>
+
+                  <template v-if="prefetchingImages || prefetchStatus?.state === 'DONE'">
+                    <v-progress-linear
+                      :model-value="bangumiImagePrefetchProgress"
+                      color="teal"
+                      height="8"
+                      rounded
+                      striped
+                      :indeterminate="prefetchingImages && !prefetchStatus?.total"
+                      class="mb-1"
+                    />
+                    <div class="text-caption text-medium-emphasis">
+                      {{ prefetchStatus?.message || '准备中…' }}
+                      <template v-if="prefetchStatus?.total">
+                        （{{ prefetchStatus.done }} / {{ prefetchStatus.total }}）
+                      </template>
+                    </div>
+                  </template>
+                </v-card-text>
+              </v-card>
             </v-window-item>
 
             <v-window-item value="remote-access">
@@ -1097,5 +1263,31 @@ onMounted(() => {
   line-height: 1.5;
   color: rgb(var(--v-theme-warning));
   word-break: break-word;
+}
+
+/* ===== 图片缓存面板 ===== */
+.bangumi-cache-card {
+  border-radius: 10px;
+}
+
+.cache-metric {
+  padding: 2px 0;
+}
+
+.cache-metric-value {
+  font-size: 1.05rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.cache-metric-label {
+  font-size: 0.74rem;
+  opacity: 0.7;
+}
+
+.cache-dir {
+  word-break: break-all;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.72rem;
 }
 </style>

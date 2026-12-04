@@ -15,6 +15,7 @@ import xyz.ezsky.anilink.service.EmailService;
 import xyz.ezsky.anilink.service.ResourceDownloadService;
 import xyz.ezsky.anilink.service.SiteConfigService;
 import xyz.ezsky.anilink.service.bangumi.BangumiImageCacheService;
+import xyz.ezsky.anilink.service.bangumi.BangumiImagePrefetchService;
 import xyz.ezsky.anilink.service.bangumi.BangumiImageUrlService;
 import xyz.ezsky.anilink.service.bangumi.BangumiNetworkDiagnosticsService;
 import xyz.ezsky.anilink.service.bangumi.BangumiNetworkSettings;
@@ -42,6 +43,9 @@ public class SiteConfigController {
 
     @Autowired
     private BangumiImageCacheService bangumiImageCacheService;
+
+    @Autowired
+    private BangumiImagePrefetchService bangumiImagePrefetchService;
 
     @Autowired
     private BangumiImageUrlService bangumiImageUrlService;
@@ -116,17 +120,51 @@ public class SiteConfigController {
     @GetMapping("bangumi-images/stats")
     @SaCheckRole("super-admin")
     @Operation(summary = "获取 Bangumi 图片缓存状态",
-            description = "返回本地图片缓存的文件数、总字节数、缓存目录与当前图片下发方式")
+            description = "返回本地图片缓存的文件数、总字节数、缓存目录、命中率、容量上限与当前图片下发方式")
     public ApiResponseVO<Map<String, Object>> getBangumiImageStats() {
-        long[] stats = bangumiImageCacheService.stats();
+        Map<String, Object> payload = bangumiImageCacheService.stats();
         BangumiNetworkSettings settings = bangumiNetworkSettingsResolver.resolve();
-
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("fileCount", stats[0]);
-        payload.put("totalBytes", stats[1]);
-        payload.put("cacheDir", bangumiImageCacheService.getCacheRoot().toString());
         payload.put("imageServing", settings.imageServing.name());
         payload.put("imageBaseUrl", bangumiImageUrlService.resolveImageBaseUrl(settings));
+        payload.put("hotImageCount", bangumiImagePrefetchService.countHotImages());
+        payload.put("prefetchRunning", bangumiImagePrefetchService.isRunning());
+        return ApiResponseVO.success(payload);
+    }
+
+    /**
+     * 启动封面预热（异步）
+     */
+    @PostMapping("bangumi-images/prefetch")
+    @SaCheckRole("super-admin")
+    @Operation(summary = "启动 Bangumi 封面预热",
+            description = "把追番与已入库番剧的封面批量抓进本地缓存（异步执行）。已缓存且新鲜的会跳过")
+    public ApiResponseVO<Map<String, Object>> startBangumiImagePrefetch() {
+        boolean started = bangumiImagePrefetchService.startPrefetchAsync();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("started", started);
+        if (!started) {
+            return ApiResponseVO.fail(409, "已有一轮预热正在进行，请稍后查看进度");
+        }
+        return ApiResponseVO.success(payload, "预热已启动，正在后台抓取");
+    }
+
+    /**
+     * 查询封面预热进度
+     */
+    @GetMapping("bangumi-images/prefetch/status")
+    @SaCheckRole("super-admin")
+    @Operation(summary = "查询 Bangumi 封面预热进度")
+    public ApiResponseVO<Map<String, Object>> getBangumiImagePrefetchStatus() {
+        BangumiImagePrefetchService.Progress p = bangumiImagePrefetchService.getProgress();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("state", p.state);
+        payload.put("total", p.total);
+        payload.put("done", p.done);
+        payload.put("skipped", p.skipped);
+        payload.put("message", p.message);
+        payload.put("startedAt", p.startedAt);
+        payload.put("finishedAt", p.finishedAt);
+        payload.put("hotImageCount", bangumiImagePrefetchService.countHotImages());
         return ApiResponseVO.success(payload);
     }
 
@@ -136,7 +174,7 @@ public class SiteConfigController {
     @PostMapping("bangumi-images/clear")
     @SaCheckRole("super-admin")
     @Operation(summary = "清空 Bangumi 图片缓存",
-            description = "删除本地所有已缓存的 Bangumi 图片文件。清空后图片会重新回源，不影响数据库中的封面地址")
+            description = "删除本地所有已缓存的 Bangumi 图片文件与元数据。清空后图片会重新回源，不影响数据库中的封面地址")
     public ApiResponseVO<Map<String, Object>> clearBangumiImageCache() {
         long deleted = bangumiImageCacheService.clearAll();
         Map<String, Object> payload = new LinkedHashMap<>();

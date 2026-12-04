@@ -66,6 +66,9 @@ databaseChangeLog:
   - include:
       file: common/db.changelog-v22-bangumi-recommend.yaml
       relativeToChangelogFile: true
+  - include:
+      file: common/db.changelog-v23-bangumi-image-cache.yaml
+      relativeToChangelogFile: true
   # Database-specific changelogs
   - include:
       file: h2/db.changelog-h2-init.yaml
