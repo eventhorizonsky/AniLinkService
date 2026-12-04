@@ -69,6 +69,82 @@ public class JsonDohDns implements Dns {
     /** 单次 DoH 查询的整体超时 */
     private static final long QUERY_TIMEOUT_MS = 5000L;
 
+    /**
+     * Cloudflare IPv4 网段（Bangumi 当前托管在 Cloudflare 上）。
+     *
+     * <p>仅用于**诊断提示**：若某个 DoH 端点返回的 IP 落在全部网段之外，
+     * 说明该端点的解析结果可疑（很可能是污染），值得提醒用户换端点。
+     * <b>运行时不据此拦截</b> —— 避免 Bangumi 将来迁出 Cloudflare 时误伤。</p>
+     */
+    private static final long[][] CLOUDFLARE_CIDRS = {
+            {cidr("104.16.0.0", 13), 13},
+            {cidr("104.24.0.0", 14), 14},
+            {cidr("172.64.0.0", 13), 13},
+            {cidr("131.0.72.0", 22), 22},
+            {cidr("162.158.0.0", 15), 15},
+            {cidr("190.93.240.0", 20), 20},
+            {cidr("188.114.96.0", 20), 20},
+            {cidr("197.234.240.0", 22), 22},
+            {cidr("198.41.128.0", 17), 17},
+            {cidr("173.245.48.0", 20), 20},
+            {cidr("103.21.244.0", 22), 22},
+            {cidr("103.22.200.0", 22), 22},
+            {cidr("103.31.4.0", 22), 22},
+            {cidr("141.101.64.0", 18), 18},
+            {cidr("108.162.192.0", 18), 18},
+            {cidr("104.26.0.0", 16), 16},
+            {cidr("172.67.0.0", 16), 16}
+    };
+
+    /** 把 IPv4 字面量转成无符号 32 位整数；非法返回 -1。 */
+    private static long cidr(String literal, int prefix) {
+        String[] parts = literal.split("\\.");
+        if (parts.length != 4) {
+            return -1;
+        }
+        long value = 0;
+        for (String part : parts) {
+            try {
+                value = (value << 8) | (Integer.parseInt(part) & 0xFFL);
+            } catch (NumberFormatException e) {
+                return -1;
+            }
+        }
+        return value;
+    }
+
+    /**
+     * 判断某 IPv4 地址是否属于 Cloudflare 网段。
+     *
+     * @return true/false；非 IPv4 字面量（含 IPv6）返回 false
+     */
+    public static boolean isCloudflareIpv4(String ip) {
+        if (ip == null || ip.isBlank()) {
+            return false;
+        }
+        String value = ip.trim();
+        if (value.indexOf(':') >= 0) {
+            // IPv6：不做判断（Bangumi 主要走 IPv4，IPv6 结果不参与可信度评估）
+            return false;
+        }
+        long addr = cidr(value, 0);
+        if (addr < 0) {
+            return false;
+        }
+        for (long[] entry : CLOUDFLARE_CIDRS) {
+            long net = entry[0];
+            int prefix = (int) entry[1];
+            if (net < 0) {
+                continue;
+            }
+            long mask = prefix >= 32 ? 0xFFFFFFFFL : ((0xFFFFFFFFL << (32 - prefix)) & 0xFFFFFFFFL);
+            if ((addr & mask) == (net & mask)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private final List<String> endpoints;
     private final OkHttpClient dohClient;
     private final ConcurrentHashMap<String, CacheEntry> cache = new ConcurrentHashMap<>();

@@ -183,14 +183,32 @@ public class BangumiNetworkDiagnosticsService {
                 return fail("doh:" + host, "DoH 解析 " + host, "无解析结果", elapsed);
             }
             StringBuilder detail = new StringBuilder();
+            boolean anyCloudflare = false;
+            boolean anyIpv4 = false;
             for (int i = 0; i < addresses.size(); i++) {
+                String ip = addresses.get(i).getHostAddress();
                 if (i > 0) {
                     detail.append(", ");
                 }
-                detail.append(addresses.get(i).getHostAddress());
+                detail.append(ip);
+                if (ip.indexOf(':') < 0) {
+                    anyIpv4 = true;
+                    if (JsonDohDns.isCloudflareIpv4(ip)) {
+                        anyCloudflare = true;
+                    }
+                }
             }
+
             Map<String, Object> item = ok("doh:" + host, "DoH 解析 " + host, detail.toString(), elapsed);
             item.put("resolvedIps", detail.toString());
+
+            // 可信度提示：Bangumi 当前托管在 Cloudflare。解析结果全部落在 CF 网段之外，
+            // 说明该端点返回的很可能是被污染的地址（不阻断请求，只提示换端点）。
+            if (anyIpv4 && !anyCloudflare) {
+                item.put("suspicious", true);
+                item.put("hint", "返回的 IP 不在 Bangumi 当前所属的 Cloudflare 网段内，"
+                        + "该 DoH 端点的解析结果疑似被污染，建议改用 doh.pub 或 1.12.12.12");
+            }
             return item;
         } catch (Exception e) {
             return fail("doh:" + host, "DoH 解析 " + host, e.getMessage(),

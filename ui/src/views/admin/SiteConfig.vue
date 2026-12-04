@@ -77,8 +77,9 @@ const form = ref({
   // Bangumi 网络方案
   bangumiNetworkMode: 'MIRROR',
   bangumiImageServing: 'CLIENT_DIRECT',
-  bangumiDohUrl: 'https://dns.alidns.com/resolve',
-  bangumiDohFallbackUrls: 'https://doh.pub/dns-query,https://cloudflare-dns.com/dns-query',
+  bangumiDohUrl: 'https://doh.pub/dns-query',
+  bangumiDohFallbackUrls:
+    'https://1.12.12.12/dns-query,https://120.53.53.53/dns-query,https://dns.alidns.com/resolve',
   bangumiDohBootstrapIps: '',
   bangumiProxyType: 'HTTP',
   bangumiProxyHost: '',
@@ -158,9 +159,9 @@ const fetchConfig = async () => {
         thumbnailPlaybackEnabled: !!res.data.thumbnailPlaybackEnabled,
         bangumiNetworkMode: res.data.bangumiNetworkMode || 'MIRROR',
         bangumiImageServing: res.data.bangumiImageServing || 'CLIENT_DIRECT',
-        bangumiDohUrl: res.data.bangumiDohUrl || 'https://dns.alidns.com/resolve',
+        bangumiDohUrl: res.data.bangumiDohUrl || 'https://doh.pub/dns-query',
         bangumiDohFallbackUrls: res.data.bangumiDohFallbackUrls
-          || 'https://doh.pub/dns-query,https://cloudflare-dns.com/dns-query',
+          || 'https://1.12.12.12/dns-query,https://120.53.53.53/dns-query,https://dns.alidns.com/resolve',
         bangumiDohBootstrapIps: res.data.bangumiDohBootstrapIps || '',
         bangumiProxyType: res.data.bangumiProxyType || 'HTTP',
         bangumiProxyHost: res.data.bangumiProxyHost || '',
@@ -692,8 +693,8 @@ onBeforeUnmount(() => {
                   prepend-inner-icon="mdi-shield-lock"
                   variant="outlined"
                   color="primary"
-                  placeholder="https://dns.alidns.com/resolve"
-                  hint="支持 AliDNS / doh.pub / Cloudflare / Quad9 等 JSON 接口"
+                  placeholder="https://doh.pub/dns-query"
+                  hint="推荐 doh.pub / 1.12.12.12；AliDNS 的 DoH 通道可达但解析结果可能被污染"
                   persistent-hint
                   class="mb-3"
                 />

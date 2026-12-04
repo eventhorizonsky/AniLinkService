@@ -46,3 +46,6 @@ poc/
 
 ### dev run logs ###
 tmp-app*.log
+
+### dev server logs ###
+tmp-ui*.log

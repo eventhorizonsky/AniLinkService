@@ -524,19 +524,34 @@ public class SiteConfigService {
         return normalizeImageServing(raw);
     }
 
+    /**
+     * 历史（v1 版）默认 DoH 端点。
+     *
+     * <p>该端点虽然 DoH 通道可达，但对 Bangumi 域名的**解析结果会被污染**（实测返回
+     * Facebook / Verizon 等无关网段），并不能真正绕开投毒。它曾经被写成默认值，
+     * 因此在老实例里可能已被持久化为「用户配置」——这里把它视同未配置，
+     * 让新的推荐端点接管，避免升级后仍然拿着一个已知无效的地址。</p>
+     */
+    private static final String LEGACY_DEFAULT_DOH_URL = "https://dns.alidns.com/resolve";
+    private static final String LEGACY_DEFAULT_DOH_FALLBACKS =
+            "https://doh.pub/dns-query,https://cloudflare-dns.com/dns-query";
+
     public String getBangumiDohUrl() {
         String url = getConfigValue(BANGUMI_DOH_URL);
-        // 未配置时给出可用默认（阿里 DNS 的 JSON 接口，国内可达性最好）
-        return url == null || url.isBlank()
-                ? xyz.ezsky.anilink.service.bangumi.BangumiNetworkSettingsResolver.DEFAULT_DOH_URL
-                : url.trim();
+        if (url == null || url.isBlank()
+                || LEGACY_DEFAULT_DOH_URL.equals(url.trim())) {
+            return xyz.ezsky.anilink.service.bangumi.BangumiNetworkSettingsResolver.DEFAULT_DOH_URL;
+        }
+        return url.trim();
     }
 
     public String getBangumiDohFallbackUrls() {
         String urls = getConfigValue(BANGUMI_DOH_FALLBACK_URLS);
-        return urls == null || urls.isBlank()
-                ? xyz.ezsky.anilink.service.bangumi.BangumiNetworkSettingsResolver.DEFAULT_DOH_FALLBACKS
-                : urls.trim();
+        if (urls == null || urls.isBlank()
+                || LEGACY_DEFAULT_DOH_FALLBACKS.equals(urls.trim())) {
+            return xyz.ezsky.anilink.service.bangumi.BangumiNetworkSettingsResolver.DEFAULT_DOH_FALLBACKS;
+        }
+        return urls.trim();
     }
 
     public String getBangumiDohBootstrapIps() {

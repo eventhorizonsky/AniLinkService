@@ -20,12 +20,19 @@ public class BangumiNetworkSettingsResolver {
     /**
      * 默认 DoH 端点。
      *
-     * <p>选用阿里 DNS 的 JSON 接口作为主端点：它在国内网络可达性最好；
-     * Cloudflare / Google 的 DoH 端点在国内常被阻断，作为可选项列在后备里由用户自行填写。</p>
+     * <p>实测结论（国内网络，针对 Bangumi 域名）：
+     * <ul>
+     *   <li>{@code doh.pub} / DNSPod（{@code 1.12.12.12} / {@code 120.53.53.53}）返回真实地址；</li>
+     *   <li>AliDNS（{@code dns.alidns.com}）虽然 DoH 通道可达，但**上游解析结果被污染**，
+     *       会返回与 Bangumi 无关的 IP，因此不能作为首选；</li>
+     *   <li>Cloudflare / Google 的 DoH 在国内多数网络不可达，仅作为用户可选项。</li>
+     * </ul>
+     * 故主端点选 doh.pub，备用为同厂商的 IP 直连端点，AliDNS 保留在最后兜底。</p>
      */
-    public static final String DEFAULT_DOH_URL = "https://dns.alidns.com/resolve";
-    /** 默认备用 DoH 端点。 */
-    public static final String DEFAULT_DOH_FALLBACKS = "https://doh.pub/dns-query,https://cloudflare-dns.com/dns-query";
+    public static final String DEFAULT_DOH_URL = "https://doh.pub/dns-query";
+    /** 默认备用 DoH 端点（DNSPod 同厂商 IP 直连 + AliDNS 兜底）。 */
+    public static final String DEFAULT_DOH_FALLBACKS =
+            "https://1.12.12.12/dns-query,https://120.53.53.53/dns-query,https://dns.alidns.com/resolve";
 
     @Autowired
     private SiteConfigService siteConfigService;
