@@ -1,8 +1,15 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { showAppMessage } from '../../utils/ui-feedback'
 import { getUserRoles } from '../../api/system'
-import { getSiteConfig, saveSiteConfig, healBangumiImages as apiHealBangumiImages, sendTestEmail as apiSendTestEmail } from '../../api/site'
+import {
+  getSiteConfig,
+  saveSiteConfig,
+  testBangumiNetwork as apiTestBangumiNetwork,
+  getBangumiImageStats as apiGetBangumiImageStats,
+  clearBangumiImageCache as apiClearBangumiImageCache,
+  sendTestEmail as apiSendTestEmail
+} from '../../api/site'
 import { updateSiteConfig } from '../../utils/siteConfig'
 import { DEFAULT_DANDAN_BASE_URL } from '../../utils/constants'
 
@@ -12,8 +19,38 @@ const activeTab = ref('basic')
 const showTestEmailDialog = ref(false)
 const testEmail = ref('')
 const sendingTestEmail = ref(false)
-const healingImages = ref(false)
 const roleOptions = ref([])
+
+// ===== Bangumi 网络方案 =====
+const testingBangumiNetwork = ref(false)
+const bangumiTestResult = ref(null)
+const bangumiImageStats = ref(null)
+const clearingImageCache = ref(false)
+
+/** 三个方案的单选卡片定义 */
+const BANGUMI_MODES = [
+  {
+    value: 'DOH',
+    label: 'DoH 解析',
+    icon: 'mdi-shield-lock-outline',
+    desc: '用加密 DNS 解析 Bangumi 域名后直连；图片由服务器代理并缓存。无需代理软件。',
+    imageServing: 'SERVER_CACHE'
+  },
+  {
+    value: 'PROXY',
+    label: 'HTTP / SOCKS 代理',
+    icon: 'mdi-swap-horizontal-bold',
+    desc: '所有请求经你的代理出站（SOCKS 由代理侧解析 DNS）；图片由服务器代理并缓存。',
+    imageServing: 'SERVER_CACHE'
+  },
+  {
+    value: 'MIRROR',
+    label: '镜像站',
+    icon: 'mdi-server-network',
+    desc: '请求镜像地址；图片由客户端直接从镜像 CDN 拉取，不占用服务器带宽。',
+    imageServing: 'CLIENT_DIRECT'
+  }
+]
 
 const form = ref({
   siteName: '',
@@ -31,12 +68,23 @@ const form = ref({
   smtpFromName: '',
   smtpSslEnabled: true,
   smtpStarttlsEnabled: false,
-  thumbnailPlaybackEnabled: false
+  thumbnailPlaybackEnabled: false,
+  // Bangumi 网络方案
+  bangumiNetworkMode: 'MIRROR',
+  bangumiImageServing: 'CLIENT_DIRECT',
+  bangumiDohUrl: 'https://dns.alidns.com/resolve',
+  bangumiDohFallbackUrls: 'https://doh.pub/dns-query,https://cloudflare-dns.com/dns-query',
+  bangumiDohBootstrapIps: '',
+  bangumiProxyType: 'HTTP',
+  bangumiProxyHost: '',
+  bangumiProxyPort: 7890,
+  bangumiProxyUsername: '',
+  bangumiProxyPassword: '',
+  bangumiProxyPasswordConfigured: false,
+  bangumiMirrorBaseUrl: '',
+  bangumiNextMirrorBaseUrl: '',
+  bangumiMirrorImageBaseUrl: ''
 })
-
-// Bangumi 镜像
-form.value.bangumiMirrorBaseUrl = ''
-form.value.bangumiNextMirrorBaseUrl = ''
 
 // Dandan 字段
 form.value.dandanAppId = ''
@@ -44,6 +92,23 @@ form.value.dandanAppSecret = ''
 form.value.dandanBaseUrl = DEFAULT_DANDAN_BASE_URL
 form.value.dandanAppSecretConfigured = false
 form.value.smtpPasswordConfigured = false
+
+/** 当前选中方案的定义 */
+const activeModeMeta = computed(
+  () => BANGUMI_MODES.find((m) => m.value === form.value.bangumiNetworkMode) || BANGUMI_MODES[2]
+)
+
+/** 图片下发方式是否被用户手动改过（未改时跟随方案联动） */
+const imageServingDirty = ref(false)
+
+const selectMode = (mode) => {
+  form.value.bangumiNetworkMode = mode.value
+  if (!imageServingDirty.value) {
+    form.value.bangumiImageServing = mode.imageServing
+  }
+  bangumiTestResult.value = null
+}
+
 
 const fetchRoleOptions = async () => {
   try {
@@ -86,8 +151,21 @@ const fetchConfig = async () => {
         smtpStarttlsEnabled: !!res.data.smtpStarttlsEnabled,
         smtpPasswordConfigured: !!res.data.smtpPasswordConfigured,
         thumbnailPlaybackEnabled: !!res.data.thumbnailPlaybackEnabled,
+        bangumiNetworkMode: res.data.bangumiNetworkMode || 'MIRROR',
+        bangumiImageServing: res.data.bangumiImageServing || 'CLIENT_DIRECT',
+        bangumiDohUrl: res.data.bangumiDohUrl || 'https://dns.alidns.com/resolve',
+        bangumiDohFallbackUrls: res.data.bangumiDohFallbackUrls
+          || 'https://doh.pub/dns-query,https://cloudflare-dns.com/dns-query',
+        bangumiDohBootstrapIps: res.data.bangumiDohBootstrapIps || '',
+        bangumiProxyType: res.data.bangumiProxyType || 'HTTP',
+        bangumiProxyHost: res.data.bangumiProxyHost || '',
+        bangumiProxyPort: res.data.bangumiProxyPort || 7890,
+        bangumiProxyUsername: res.data.bangumiProxyUsername || '',
+        bangumiProxyPassword: '',
+        bangumiProxyPasswordConfigured: !!res.data.bangumiProxyPasswordConfigured,
         bangumiMirrorBaseUrl: res.data.bangumiMirrorBaseUrl || '',
-        bangumiNextMirrorBaseUrl: res.data.bangumiNextMirrorBaseUrl || ''
+        bangumiNextMirrorBaseUrl: res.data.bangumiNextMirrorBaseUrl || '',
+        bangumiMirrorImageBaseUrl: res.data.bangumiMirrorImageBaseUrl || ''
       }
     }
   } catch (error) {
@@ -127,8 +205,19 @@ const saveConfig = async () => {
       smtpSslEnabled: form.value.smtpSslEnabled,
       smtpStarttlsEnabled: form.value.smtpStarttlsEnabled,
       thumbnailPlaybackEnabled: form.value.thumbnailPlaybackEnabled,
+      bangumiNetworkMode: form.value.bangumiNetworkMode,
+      bangumiImageServing: form.value.bangumiImageServing,
+      bangumiDohUrl: form.value.bangumiDohUrl,
+      bangumiDohFallbackUrls: form.value.bangumiDohFallbackUrls,
+      bangumiDohBootstrapIps: form.value.bangumiDohBootstrapIps,
+      bangumiProxyType: form.value.bangumiProxyType,
+      bangumiProxyHost: form.value.bangumiProxyHost,
+      bangumiProxyPort: Math.max(0, Number(form.value.bangumiProxyPort || 0)),
+      bangumiProxyUsername: form.value.bangumiProxyUsername,
+      bangumiProxyPassword: form.value.bangumiProxyPassword || null,
       bangumiMirrorBaseUrl: form.value.bangumiMirrorBaseUrl || null,
-      bangumiNextMirrorBaseUrl: form.value.bangumiNextMirrorBaseUrl || null
+      bangumiNextMirrorBaseUrl: form.value.bangumiNextMirrorBaseUrl || null,
+      bangumiMirrorImageBaseUrl: form.value.bangumiMirrorImageBaseUrl || null
     })
 
     if (res?.code === 200) {
@@ -152,22 +241,75 @@ const saveConfig = async () => {
   }
 }
 
-const handleHealBangumiImages = async () => {
-  if (healingImages.value) return
-  healingImages.value = true
+/** 用当前表单值测试所选 Bangumi 网络方案（无需先保存） */
+const testBangumiNetwork = async () => {
+  if (testingBangumiNetwork.value) return
+  testingBangumiNetwork.value = true
+  bangumiTestResult.value = null
   try {
-    const res = await apiHealBangumiImages()
-    if (res?.code === 200) {
-      showAppMessage(res?.msg || '封面修复已触发，正在后台执行', 'success')
+    const res = await apiTestBangumiNetwork({
+      bangumiNetworkMode: form.value.bangumiNetworkMode,
+      bangumiImageServing: form.value.bangumiImageServing,
+      bangumiDohUrl: form.value.bangumiDohUrl,
+      bangumiDohFallbackUrls: form.value.bangumiDohFallbackUrls,
+      bangumiDohBootstrapIps: form.value.bangumiDohBootstrapIps,
+      bangumiProxyType: form.value.bangumiProxyType,
+      bangumiProxyHost: form.value.bangumiProxyHost,
+      bangumiProxyPort: Math.max(0, Number(form.value.bangumiProxyPort || 0)),
+      bangumiProxyUsername: form.value.bangumiProxyUsername,
+      bangumiProxyPassword: form.value.bangumiProxyPassword || null,
+      bangumiMirrorBaseUrl: form.value.bangumiMirrorBaseUrl || null,
+      bangumiNextMirrorBaseUrl: form.value.bangumiNextMirrorBaseUrl || null,
+      bangumiMirrorImageBaseUrl: form.value.bangumiMirrorImageBaseUrl || null
+    })
+    bangumiTestResult.value = res?.data || null
+    if (res?.data?.ok) {
+      showAppMessage('该方案连通性正常，可以保存使用', 'success')
     } else {
-      showAppMessage(res?.msg || '触发失败', 'error')
+      showAppMessage(res?.msg || '存在失败项，请查看下方明细', 'warning')
     }
   } catch (error) {
-    showAppMessage(error.response?.data?.msg || '触发失败', 'error')
+    bangumiTestResult.value = {
+      ok: false,
+      checks: [],
+      summary: error.response?.data?.msg || '测试失败，请稍后重试'
+    }
+    showAppMessage(error.response?.data?.msg || '测试失败', 'error')
   } finally {
-    healingImages.value = false
+    testingBangumiNetwork.value = false
   }
 }
+
+const fetchBangumiImageStats = async () => {
+  try {
+    const res = await apiGetBangumiImageStats()
+    bangumiImageStats.value = res?.data || null
+  } catch (e) {
+    bangumiImageStats.value = null
+  }
+}
+
+const clearBangumiImageCache = async () => {
+  if (clearingImageCache.value) return
+  clearingImageCache.value = true
+  try {
+    const res = await apiClearBangumiImageCache()
+    if (res?.code === 200) {
+      showAppMessage(res?.msg || '已清空图片缓存', 'success')
+      await fetchBangumiImageStats()
+    } else {
+      showAppMessage(res?.msg || '清理失败', 'error')
+    }
+  } catch (error) {
+    showAppMessage(error.response?.data?.msg || '清理失败', 'error')
+  } finally {
+    clearingImageCache.value = false
+  }
+}
+
+/** 测试结果项的颜色 / 图标 */
+const checkColor = (check) => (check.ok ? 'success' : 'error')
+const checkIcon = (check) => (check.ok ? 'mdi-check-circle' : 'mdi-close-circle')
 
 const openTestEmailDialog = () => {
   testEmail.value = ''
@@ -202,6 +344,7 @@ const sendTestEmail = async () => {
 onMounted(() => {
   fetchRoleOptions()
   fetchConfig()
+  fetchBangumiImageStats()
 })
 </script>
 
@@ -427,55 +570,352 @@ onMounted(() => {
               />
 
               <v-divider class="my-4" />
-              <h3 class="text-h6 mb-4 text-primary font-weight-medium">
+              <h3 class="text-h6 mb-2 text-primary font-weight-medium">
                 <v-icon start color="primary">mdi-server-network</v-icon>
-                Bangumi API 镜像配置
+                Bangumi 网络方案
               </h3>
               <p class="text-body-2 text-medium-emphasis mb-4">
-                分别配置 api.bgm.tv 与 next.bgm.tv 的镜像地址；留空使用官方地址。
+                三选一，决定<b>服务器如何访问 Bangumi</b>。选好后点「测试当前方案」可实测连通性，通过再保存。
               </p>
-              <v-text-field
-                v-model="form.bangumiMirrorBaseUrl"
-                label="Bangumi API 镜像地址"
-                prepend-inner-icon="mdi-web"
-                variant="outlined"
-                color="primary"
-                placeholder="https://api.bangumi.pro"
-                hint="如 https://api.bangumi.pro；留空用官方"
-                persistent-hint
-                class="mb-3"
-              />
-              <v-text-field
-                v-model="form.bangumiNextMirrorBaseUrl"
-                label="Bangumi Next API 镜像地址"
-                prepend-inner-icon="mdi-web"
-                variant="outlined"
-                color="primary"
-                placeholder="https://next.bangumi.pro"
-                hint="如 https://next.bangumi.pro；留空用官方"
-                persistent-hint
-                class="mb-3"
-              />
 
+              <!-- 方案单选卡片 -->
+              <v-row dense class="mb-2">
+                <v-col
+                  v-for="mode in BANGUMI_MODES"
+                  :key="mode.value"
+                  cols="12"
+                  md="4"
+                >
+                  <v-card
+                    :variant="form.bangumiNetworkMode === mode.value ? 'tonal' : 'outlined'"
+                    :color="form.bangumiNetworkMode === mode.value ? 'primary' : undefined"
+                    class="bangumi-mode-card"
+                    :class="{ active: form.bangumiNetworkMode === mode.value }"
+                    @click="selectMode(mode)"
+                  >
+                    <v-card-text class="py-3">
+                      <div class="d-flex align-center mb-1">
+                        <v-icon size="20" class="mr-2">{{ mode.icon }}</v-icon>
+                        <strong>{{ mode.label }}</strong>
+                        <v-spacer />
+                        <v-icon
+                          size="18"
+                          :color="form.bangumiNetworkMode === mode.value ? 'primary' : 'grey'"
+                        >
+                          {{ form.bangumiNetworkMode === mode.value
+                            ? 'mdi-radiobox-marked' : 'mdi-radiobox-blank' }}
+                        </v-icon>
+                      </div>
+                      <div class="text-caption text-medium-emphasis mode-desc">{{ mode.desc }}</div>
+                    </v-card-text>
+                  </v-card>
+                </v-col>
+              </v-row>
+
+              <!-- 分方案参数 -->
+              <template v-if="form.bangumiNetworkMode === 'DOH'">
+                <v-text-field
+                  v-model="form.bangumiDohUrl"
+                  label="DoH 主端点"
+                  prepend-inner-icon="mdi-shield-lock"
+                  variant="outlined"
+                  color="primary"
+                  placeholder="https://dns.alidns.com/resolve"
+                  hint="支持 AliDNS / doh.pub / Cloudflare / Quad9 等 JSON 接口"
+                  persistent-hint
+                  class="mb-3"
+                />
+                <v-text-field
+                  v-model="form.bangumiDohFallbackUrls"
+                  label="DoH 备用端点（逗号分隔）"
+                  prepend-inner-icon="mdi-shield-sync"
+                  variant="outlined"
+                  color="primary"
+                  hint="主端点失败时依次尝试；留空则只用主端点"
+                  persistent-hint
+                  class="mb-3"
+                />
+                <v-text-field
+                  v-model="form.bangumiDohBootstrapIps"
+                  label="DoH 端点直连 IP（可选）"
+                  prepend-inner-icon="mdi-ip-network"
+                  variant="outlined"
+                  color="primary"
+                  placeholder="cloudflare-dns.com=1.1.1.1,1.0.0.1"
+                  hint="格式 host=ip,ip。用于避免「解析 DoH 服务器本身」这一步再次走被污染的 DNS"
+                  persistent-hint
+                  class="mb-3"
+                />
+                <v-alert type="info" variant="tonal" density="compact" class="mb-3">
+                  <span class="text-body-2">
+                    DoH 只能解决 <b>DNS 污染</b>，无法绕过针对域名 / IP 的封锁。
+                    如果下方测试出现「DNS 解析成功但 TLS 握手失败」或「连接超时」，说明该网络需要改用代理方案。
+                  </span>
+                </v-alert>
+              </template>
+
+              <template v-else-if="form.bangumiNetworkMode === 'PROXY'">
+                <v-row dense>
+                  <v-col cols="12" md="4">
+                    <v-select
+                      v-model="form.bangumiProxyType"
+                      :items="[
+                        { title: 'HTTP', value: 'HTTP' },
+                        { title: 'SOCKS', value: 'SOCKS' }
+                      ]"
+                      label="代理类型"
+                      prepend-inner-icon="mdi-swap-horizontal"
+                      variant="outlined"
+                      color="primary"
+                      class="mb-3"
+                    />
+                  </v-col>
+                  <v-col cols="12" md="5">
+                    <v-text-field
+                      v-model="form.bangumiProxyHost"
+                      label="代理主机"
+                      prepend-inner-icon="mdi-server"
+                      variant="outlined"
+                      color="primary"
+                      placeholder="127.0.0.1"
+                      class="mb-3"
+                    />
+                  </v-col>
+                  <v-col cols="12" md="3">
+                    <v-text-field
+                      v-model.number="form.bangumiProxyPort"
+                      label="端口"
+                      type="number"
+                      prepend-inner-icon="mdi-numeric"
+                      variant="outlined"
+                      color="primary"
+                      placeholder="7890"
+                      class="mb-3"
+                    />
+                  </v-col>
+                  <v-col cols="12" md="6">
+                    <v-text-field
+                      v-model="form.bangumiProxyUsername"
+                      label="代理用户名（可选）"
+                      prepend-inner-icon="mdi-account"
+                      variant="outlined"
+                      color="primary"
+                      class="mb-3"
+                    />
+                  </v-col>
+                  <v-col cols="12" md="6">
+                    <v-text-field
+                      v-model="form.bangumiProxyPassword"
+                      :hint="form.bangumiProxyPasswordConfigured ? '已配置密码，不填则保持不变' : '（可选）'"
+                      persistent-hint
+                      label="代理密码（可选）"
+                      type="password"
+                      prepend-inner-icon="mdi-lock"
+                      variant="outlined"
+                      color="primary"
+                      class="mb-3"
+                    />
+                  </v-col>
+                </v-row>
+                <v-alert type="info" variant="tonal" density="compact" class="mb-3">
+                  <span class="text-body-2">
+                    SOCKS 代理由<b>代理解析 DNS</b>，因此对 DNS 污染天然免疫，通常是最稳的方案。
+                  </span>
+                </v-alert>
+              </template>
+
+              <template v-else>
+                <v-text-field
+                  v-model="form.bangumiMirrorBaseUrl"
+                  label="Bangumi API 镜像地址（api.bgm.tv）"
+                  prepend-inner-icon="mdi-web"
+                  variant="outlined"
+                  color="primary"
+                  placeholder="https://api.bangumi.pro"
+                  hint="留空使用官方 api.bgm.tv"
+                  persistent-hint
+                  class="mb-3"
+                />
+                <v-text-field
+                  v-model="form.bangumiNextMirrorBaseUrl"
+                  label="Bangumi Next API 镜像地址（next.bgm.tv）"
+                  prepend-inner-icon="mdi-web"
+                  variant="outlined"
+                  color="primary"
+                  placeholder="https://next.bangumi.pro"
+                  hint="留空则复用上面的 API 镜像地址"
+                  persistent-hint
+                  class="mb-3"
+                />
+                <v-text-field
+                  v-model="form.bangumiMirrorImageBaseUrl"
+                  label="镜像图片 CDN 基址（可选）"
+                  prepend-inner-icon="mdi-image-multiple"
+                  variant="outlined"
+                  color="primary"
+                  placeholder="https://lain.bangumi.pro"
+                  hint="留空则按 api.x → lain.x 的惯例自动推导，多数镜像无需填写"
+                  persistent-hint
+                  class="mb-3"
+                />
+              </template>
+
+              <!-- 图片下发方式（可选覆盖） -->
+              <v-divider class="my-4" />
+              <h3 class="text-h6 mb-2 text-primary font-weight-medium">
+                <v-icon start color="primary">mdi-image-sync</v-icon>
+                图片下发方式
+              </h3>
+              <v-select
+                v-model="form.bangumiImageServing"
+                :items="[
+                  { title: '服务器代理并缓存（推荐，客户端不直连上游）', value: 'SERVER_CACHE' },
+                  { title: '客户端直接请求（节省服务器带宽）', value: 'CLIENT_DIRECT' }
+                ]"
+                label="图片下发方式"
+                prepend-inner-icon="mdi-image-multiple-outline"
+                variant="outlined"
+                color="primary"
+                :hint="`默认跟随所选方案（当前方案推荐：${
+                  activeModeMeta.imageServing === 'SERVER_CACHE'
+                    ? '服务器代理并缓存' : '客户端直接请求'
+                }）`"
+                persistent-hint
+                class="mb-3"
+                @update:model-value="imageServingDirty = true"
+              />
               <v-alert
+                v-if="form.bangumiImageServing === 'SERVER_CACHE'"
                 type="info"
                 variant="tonal"
                 density="compact"
-                class="mb-2"
+                class="mb-3"
+              >
+                <span class="text-body-2">
+                  图片将经由本服务 <code>/api/images/bgm</code> 代理并落盘缓存：
+                  上游域名被污染 / 被封 / 镜像换地址都不再影响已缓存的封面。
+                </span>
+              </v-alert>
+
+              <!-- 测试 -->
+              <v-alert
+                :type="bangumiTestResult ? (bangumiTestResult.ok ? 'success' : 'warning') : 'info'"
+                variant="tonal"
+                density="compact"
+                class="mb-3"
               >
                 <div class="d-flex align-center flex-wrap ga-2">
                   <span class="text-body-2 flex-grow-1">
-                    切换镜像地址后，如果出现追番封面图裂情况，可以点击此按钮修复存量封面地址。
+                    保存前先实测：会真实请求 Bangumi，逐个检查解析 / 接口 / 图片链路。
                   </span>
                   <v-btn
                     color="primary"
                     size="small"
-                    :loading="healingImages"
-                    :disabled="healingImages"
-                    prepend-icon="mdi-image-refresh"
-                    @click="handleHealBangumiImages"
+                    :loading="testingBangumiNetwork"
+                    :disabled="testingBangumiNetwork"
+                    prepend-icon="mdi-flask-outline"
+                    @click="testBangumiNetwork"
                   >
-                    {{ healingImages ? '修复中...' : '修复封面图片' }}
+                    {{ testingBangumiNetwork ? '测试中...' : '测试当前方案' }}
+                  </v-btn>
+                </div>
+              </v-alert>
+
+              <!-- 测试结果明细 -->
+              <v-card
+                v-if="bangumiTestResult"
+                variant="outlined"
+                class="mb-3 bangumi-test-result"
+              >
+                <v-card-text class="py-3">
+                  <div class="d-flex align-center mb-2">
+                    <v-icon
+                      :color="bangumiTestResult.ok ? 'success' : 'error'"
+                      class="mr-2"
+                    >
+                      {{ bangumiTestResult.ok ? 'mdi-check-decagram' : 'mdi-alert-decagram' }}
+                    </v-icon>
+                    <strong>{{ bangumiTestResult.ok ? '全部通过' : '存在失败项' }}</strong>
+                    <v-chip
+                      v-if="bangumiTestResult.elapsedMs != null"
+                      size="x-small"
+                      variant="tonal"
+                      class="ml-2"
+                    >
+                      {{ bangumiTestResult.elapsedMs }} ms
+                    </v-chip>
+                  </div>
+                  <p
+                    v-if="bangumiTestResult.summary"
+                    class="text-body-2 mb-3 test-summary"
+                  >
+                    {{ bangumiTestResult.summary }}
+                  </p>
+                  <div
+                    v-for="check in bangumiTestResult.checks || []"
+                    :key="check.key"
+                    class="test-check-row"
+                  >
+                    <v-icon :color="checkColor(check)" size="18" class="mr-2">
+                      {{ checkIcon(check) }}
+                    </v-icon>
+                    <span class="test-check-label">{{ check.label }}</span>
+                    <span class="test-check-detail">{{ check.detail }}</span>
+                    <v-chip
+                      v-if="check.latencyMs != null"
+                      size="x-small"
+                      variant="text"
+                      class="ml-auto"
+                    >
+                      {{ check.latencyMs }} ms
+                    </v-chip>
+                    <div
+                      v-if="check.hint"
+                      class="test-check-hint"
+                    >
+                      {{ check.hint }}
+                    </div>
+                  </div>
+                </v-card-text>
+              </v-card>
+
+              <!-- 图片缓存状态 -->
+              <v-alert
+                v-if="form.bangumiImageServing === 'SERVER_CACHE'"
+                type="info"
+                variant="tonal"
+                density="compact"
+              >
+                <div class="d-flex align-center flex-wrap ga-2">
+                  <span class="text-body-2 flex-grow-1">
+                    <template v-if="bangumiImageStats">
+                      已缓存 {{ bangumiImageStats.fileCount }} 张 /
+                      {{ Math.round((bangumiImageStats.totalBytes || 0) / 1048576) }} MB
+                      <span class="text-medium-emphasis">
+                        （{{ bangumiImageStats.cacheDir }}）
+                      </span>
+                    </template>
+                    <template v-else>点击右侧按钮查看本地图片缓存状态。</template>
+                  </span>
+                  <v-btn
+                    size="small"
+                    variant="text"
+                    :loading="clearingImageCache"
+                    prepend-icon="mdi-refresh"
+                    @click="fetchBangumiImageStats"
+                  >
+                    刷新
+                  </v-btn>
+                  <v-btn
+                    size="small"
+                    color="error"
+                    variant="text"
+                    :loading="clearingImageCache"
+                    :disabled="clearingImageCache"
+                    prepend-icon="mdi-delete-sweep"
+                    @click="clearBangumiImageCache"
+                  >
+                    清空缓存
                   </v-btn>
                 </div>
               </v-alert>
@@ -602,5 +1042,60 @@ onMounted(() => {
 .action-btn {
   padding-inline: 18px;
   min-height: 40px;
+}
+
+/* ===== Bangumi 网络方案：单选卡片 ===== */
+.bangumi-mode-card {
+  cursor: pointer;
+  height: 100%;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.bangumi-mode-card.active {
+  border-width: 2px;
+}
+
+.bangumi-mode-card:hover {
+  border-color: rgb(var(--v-theme-primary));
+}
+
+.mode-desc {
+  line-height: 1.5;
+  min-height: 3em;
+}
+
+/* ===== 测试结果明细 ===== */
+.test-summary {
+  opacity: 0.9;
+}
+
+.test-check-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 5px 0;
+  border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+
+.test-check-label {
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+.test-check-detail {
+  font-size: 0.78rem;
+  opacity: 0.72;
+  margin-left: 6px;
+  word-break: break-all;
+}
+
+.test-check-hint {
+  flex-basis: 100%;
+  margin-left: 26px;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: rgb(var(--v-theme-warning));
+  word-break: break-word;
 }
 </style>

@@ -46,6 +46,9 @@ public class BangumiRankService {
     @Autowired
     private BangumiApiService bangumiApiService;
 
+    @Autowired
+    private xyz.ezsky.anilink.service.bangumi.BangumiImageUrlService bangumiImageUrlService;
+
     public static final class RankPageResult {
         public final List<BangumiRankSubjectVO> list;
         public final int totalPages;
@@ -126,7 +129,7 @@ public class BangumiRankService {
                             cover = large != null && large.isTextual() ? large.asText() : "";
                         }
                     }
-                    vo.setCover(cover);
+                    vo.setCover(bangumiImageUrlService.toClientUrl(cover));
 
                     String date = parseInfoDate(node.path("info").asText(""));
                     vo.setDate(date);

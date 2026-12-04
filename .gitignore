@@ -43,3 +43,6 @@ swagger.json
 ### scratch ###
 temp/
 poc/
+
+### dev run logs ###
+tmp-app*.log

@@ -27,8 +27,16 @@ public class SiteConfigService {
     @Autowired
     private UserService userService;
 
+    /**
+     * Bangumi 出站客户端提供者。
+     *
+     * <p>用 {@code @Lazy} 注入以打破 bean 循环：
+     * SiteConfigService → provider → settingsResolver → SiteConfigService。
+     * 这里只在保存配置时调用 {@code invalidate()}，延迟代理完全够用。</p>
+     */
+    @org.springframework.context.annotation.Lazy
     @Autowired
-    private BangumiImageSelfHealService bangumiImageSelfHealService;
+    private xyz.ezsky.anilink.service.bangumi.BangumiHttpClientProvider bangumiHttpClientProvider;
     
     // 配置键常量
     private static final String SITE_NAME = "site_name";
@@ -53,6 +61,18 @@ public class SiteConfigService {
     private static final String RSS_PROXY_PORT = "rss_proxy_port";
     private static final String BANGUMI_MIRROR_BASE_URL = "bangumi_mirror_base_url";
     private static final String BANGUMI_NEXT_MIRROR_BASE_URL = "bangumi_next_mirror_base_url";
+    // ===== Bangumi 网络方案（三选一）与图片下发 =====
+    private static final String BANGUMI_NETWORK_MODE = "bangumi_network_mode";
+    private static final String BANGUMI_IMAGE_SERVING = "bangumi_image_serving";
+    private static final String BANGUMI_DOH_URL = "bangumi_doh_url";
+    private static final String BANGUMI_DOH_FALLBACK_URLS = "bangumi_doh_fallback_urls";
+    private static final String BANGUMI_DOH_BOOTSTRAP_IPS = "bangumi_doh_bootstrap_ips";
+    private static final String BANGUMI_PROXY_TYPE = "bangumi_proxy_type";
+    private static final String BANGUMI_PROXY_HOST = "bangumi_proxy_host";
+    private static final String BANGUMI_PROXY_PORT = "bangumi_proxy_port";
+    private static final String BANGUMI_PROXY_USERNAME = "bangumi_proxy_username";
+    private static final String BANGUMI_PROXY_PASSWORD = "bangumi_proxy_password";
+    private static final String BANGUMI_MIRROR_IMAGE_BASE_URL = "bangumi_mirror_image_base_url";
     private static final String AUTH_REGISTER_ENABLED = "auth_register_enabled";
     private static final String REMOTE_ACCESS_ENABLED = "remote_access_enabled";
     private static final String REMOTE_ACCESS_TOKEN_REQUIRED = "remote_access_token_required";
@@ -132,6 +152,18 @@ public class SiteConfigService {
         vo.setRssProxyPort(getRssProxyPort());
         vo.setBangumiMirrorBaseUrl(getBangumiMirrorBaseUrl());
         vo.setBangumiNextMirrorBaseUrl(getBangumiNextMirrorBaseUrl());
+        vo.setBangumiMirrorImageBaseUrl(getBangumiMirrorImageBaseUrl());
+        vo.setBangumiNetworkMode(getBangumiNetworkMode());
+        vo.setBangumiImageServing(getBangumiImageServing());
+        vo.setBangumiDohUrl(getBangumiDohUrl());
+        vo.setBangumiDohFallbackUrls(getBangumiDohFallbackUrls());
+        vo.setBangumiDohBootstrapIps(getBangumiDohBootstrapIps());
+        vo.setBangumiProxyType(getBangumiProxyType());
+        vo.setBangumiProxyHost(getBangumiProxyHost());
+        vo.setBangumiProxyPort(getBangumiProxyPort());
+        vo.setBangumiProxyUsername(getBangumiProxyUsername());
+        String bangumiProxyPassword = getConfigValue(BANGUMI_PROXY_PASSWORD);
+        vo.setBangumiProxyPasswordConfigured(bangumiProxyPassword != null && !bangumiProxyPassword.isBlank());
 
         vo.setAuthRegisterEnabled(isRegisterEnabled());
         vo.setRemoteAccessEnabled(isRemoteAccessEnabled());
@@ -319,16 +351,7 @@ public class SiteConfigService {
         if (request.getRssProxyPort() != null) {
             saveOrUpdateConfig(RSS_PROXY_PORT, String.valueOf(Math.max(0, request.getRssProxyPort())), "RSS 请求代理端口");
         }
-        if (request.getBangumiMirrorBaseUrl() != null) {
-            String oldMirror = getBangumiMirrorBaseUrl();
-            String newMirror = request.getBangumiMirrorBaseUrl().trim();
-            saveOrUpdateConfig(BANGUMI_MIRROR_BASE_URL, newMirror, "Bangumi API 镜像地址");
-            // 镜像地址变化后自愈旧镜像 CDN 入库的封面地址（异步 best-effort）
-            bangumiImageSelfHealService.healAfterMirrorChange(oldMirror, newMirror);
-        }
-        if (request.getBangumiNextMirrorBaseUrl() != null) {
-            saveOrUpdateConfig(BANGUMI_NEXT_MIRROR_BASE_URL, request.getBangumiNextMirrorBaseUrl().trim(), "Bangumi Next API 镜像地址");
-        }
+        applyBangumiNetworkConfig(request);
         if (request.getAuthRegisterEnabled() != null) {
             saveOrUpdateConfig(AUTH_REGISTER_ENABLED, String.valueOf(request.getAuthRegisterEnabled()), "是否开放注册");
         }
@@ -468,6 +491,85 @@ public class SiteConfigService {
         return url == null ? null : url.trim();
     }
 
+    /**
+     * 镜像图片 CDN 基址（可选）。
+     * <p>留空时按 {@code api.x → lain.x} 惯例推导，故大多数镜像无需填写。</p>
+     */
+    public String getBangumiMirrorImageBaseUrl() {
+        String url = getConfigValue(BANGUMI_MIRROR_IMAGE_BASE_URL);
+        return url == null ? null : url.trim();
+    }
+
+    /**
+     * Bangumi 网络方案：DOH / PROXY / MIRROR。
+     * <p>读取时统一归一化为大写，兼容历史/手工写入的小写值。</p>
+     */
+    public String getBangumiNetworkMode() {
+        String raw = getConfigValue(BANGUMI_NETWORK_MODE);
+        if (raw == null || raw.isBlank()) {
+            return "MIRROR";
+        }
+        return normalizeNetworkMode(raw);
+    }
+
+    /**
+     * 图片下发方式：SERVER_CACHE / CLIENT_DIRECT。
+     * <p>未配置时按当前网络方案联动推导，保证前后端看到同一个默认值。</p>
+     */
+    public String getBangumiImageServing() {
+        String raw = getConfigValue(BANGUMI_IMAGE_SERVING);
+        if (raw == null || raw.isBlank()) {
+            return "MIRROR".equals(getBangumiNetworkMode()) ? "CLIENT_DIRECT" : "SERVER_CACHE";
+        }
+        return normalizeImageServing(raw);
+    }
+
+    public String getBangumiDohUrl() {
+        String url = getConfigValue(BANGUMI_DOH_URL);
+        // 未配置时给出可用默认（阿里 DNS 的 JSON 接口，国内可达性最好）
+        return url == null || url.isBlank()
+                ? xyz.ezsky.anilink.service.bangumi.BangumiNetworkSettingsResolver.DEFAULT_DOH_URL
+                : url.trim();
+    }
+
+    public String getBangumiDohFallbackUrls() {
+        String urls = getConfigValue(BANGUMI_DOH_FALLBACK_URLS);
+        return urls == null || urls.isBlank()
+                ? xyz.ezsky.anilink.service.bangumi.BangumiNetworkSettingsResolver.DEFAULT_DOH_FALLBACKS
+                : urls.trim();
+    }
+
+    public String getBangumiDohBootstrapIps() {
+        String ips = getConfigValue(BANGUMI_DOH_BOOTSTRAP_IPS);
+        return ips == null ? null : ips.trim();
+    }
+
+    public String getBangumiProxyType() {
+        String type = getConfigValue(BANGUMI_PROXY_TYPE);
+        if (type == null || type.isBlank()) {
+            return "HTTP";
+        }
+        return normalizeProxyType(type);
+    }
+
+    public String getBangumiProxyHost() {
+        String host = getConfigValue(BANGUMI_PROXY_HOST);
+        return host == null ? null : host.trim();
+    }
+
+    public Integer getBangumiProxyPort() {
+        return parseInt(getConfigValue(BANGUMI_PROXY_PORT), 0);
+    }
+
+    public String getBangumiProxyUsername() {
+        String username = getConfigValue(BANGUMI_PROXY_USERNAME);
+        return username == null ? null : username.trim();
+    }
+
+    public String getBangumiProxyPassword() {
+        return getConfigValue(BANGUMI_PROXY_PASSWORD);
+    }
+
     public SmtpSettings getSmtpSettings() {
         String host = getConfigValue(SMTP_HOST);
         Integer port = parseInt(getConfigValue(SMTP_PORT), null);
@@ -527,6 +629,96 @@ public class SiteConfigService {
         return baseUrl.trim();
     }
     
+    /**
+     * 应用 Bangumi 网络方案相关配置。
+     *
+     * <p>与旧实现的关键区别：这里<b>不再</b>触发任何"封面地址自愈"。
+     * 数据库只保存上游原始 URL，方案切换在 VO 组装时按需映射，
+     * 因此切方案是纯粹的配置行为，零数据写入。</p>
+     */
+    private void applyBangumiNetworkConfig(UpdateSiteConfigRequest request) {
+        boolean networkChanged = false;
+
+        if (request.getBangumiNetworkMode() != null) {
+            String mode = normalizeNetworkMode(request.getBangumiNetworkMode());
+            saveOrUpdateConfig(BANGUMI_NETWORK_MODE, mode, "Bangumi 网络方案（DOH/PROXY/MIRROR）");
+            networkChanged = true;
+        }
+        if (request.getBangumiImageServing() != null) {
+            String serving = normalizeImageServing(request.getBangumiImageServing());
+            saveOrUpdateConfig(BANGUMI_IMAGE_SERVING, serving, "Bangumi 图片下发方式（SERVER_CACHE/CLIENT_DIRECT）");
+            networkChanged = true;
+        }
+        if (request.getBangumiDohUrl() != null) {
+            saveOrUpdateConfig(BANGUMI_DOH_URL, request.getBangumiDohUrl().trim(), "Bangumi DoH 主端点");
+            networkChanged = true;
+        }
+        if (request.getBangumiDohFallbackUrls() != null) {
+            saveOrUpdateConfig(BANGUMI_DOH_FALLBACK_URLS, request.getBangumiDohFallbackUrls().trim(), "Bangumi DoH 备用端点");
+            networkChanged = true;
+        }
+        if (request.getBangumiDohBootstrapIps() != null) {
+            saveOrUpdateConfig(BANGUMI_DOH_BOOTSTRAP_IPS, request.getBangumiDohBootstrapIps().trim(), "Bangumi DoH 端点直连 IP");
+            networkChanged = true;
+        }
+        if (request.getBangumiProxyType() != null) {
+            saveOrUpdateConfig(BANGUMI_PROXY_TYPE, normalizeProxyType(request.getBangumiProxyType()), "Bangumi 代理类型");
+            networkChanged = true;
+        }
+        if (request.getBangumiProxyHost() != null) {
+            saveOrUpdateConfig(BANGUMI_PROXY_HOST, request.getBangumiProxyHost().trim(), "Bangumi 代理主机");
+            networkChanged = true;
+        }
+        if (request.getBangumiProxyPort() != null) {
+            saveOrUpdateConfig(BANGUMI_PROXY_PORT,
+                    String.valueOf(Math.max(0, request.getBangumiProxyPort())), "Bangumi 代理端口");
+            networkChanged = true;
+        }
+        if (request.getBangumiProxyUsername() != null) {
+            saveOrUpdateConfig(BANGUMI_PROXY_USERNAME, request.getBangumiProxyUsername().trim(), "Bangumi 代理用户名");
+            networkChanged = true;
+        }
+        if (request.getBangumiProxyPassword() != null && !request.getBangumiProxyPassword().isBlank()) {
+            saveOrUpdateConfig(BANGUMI_PROXY_PASSWORD, request.getBangumiProxyPassword(), "Bangumi 代理密码");
+            networkChanged = true;
+        }
+        if (request.getBangumiMirrorBaseUrl() != null) {
+            saveOrUpdateConfig(BANGUMI_MIRROR_BASE_URL, request.getBangumiMirrorBaseUrl().trim(), "Bangumi API 镜像地址");
+            networkChanged = true;
+        }
+        if (request.getBangumiNextMirrorBaseUrl() != null) {
+            saveOrUpdateConfig(BANGUMI_NEXT_MIRROR_BASE_URL, request.getBangumiNextMirrorBaseUrl().trim(), "Bangumi Next API 镜像地址");
+            networkChanged = true;
+        }
+        if (request.getBangumiMirrorImageBaseUrl() != null) {
+            saveOrUpdateConfig(BANGUMI_MIRROR_IMAGE_BASE_URL, request.getBangumiMirrorImageBaseUrl().trim(), "Bangumi 镜像图片 CDN 基址");
+        }
+
+        if (networkChanged) {
+            // 让出口客户端按新配置重建
+            bangumiHttpClientProvider.invalidate();
+        }
+    }
+
+    private String normalizeNetworkMode(String raw) {
+        String value = raw == null ? "" : raw.trim().toUpperCase(java.util.Locale.ROOT);
+        return switch (value) {
+            case "DOH" -> "DOH";
+            case "PROXY" -> "PROXY";
+            default -> "MIRROR";
+        };
+    }
+
+    private String normalizeImageServing(String raw) {
+        String value = raw == null ? "" : raw.trim().toUpperCase(java.util.Locale.ROOT);
+        return "CLIENT_DIRECT".equals(value) ? "CLIENT_DIRECT" : "SERVER_CACHE";
+    }
+
+    private String normalizeProxyType(String raw) {
+        String value = raw == null ? "" : raw.trim().toUpperCase(java.util.Locale.ROOT);
+        return "SOCKS".equals(value) ? "SOCKS" : "HTTP";
+    }
+
     /**
      * 保存或更新配置
      */

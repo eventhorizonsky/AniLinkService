@@ -85,6 +85,9 @@ public class BangumiRecommendService {
     private BangumiApiService bangumiApiService;
 
     @Autowired
+    private xyz.ezsky.anilink.service.bangumi.BangumiImageUrlService bangumiImageUrlService;
+
+    @Autowired
     private UserRepository userRepository;
 
     @Autowired
@@ -197,6 +200,8 @@ public class BangumiRecommendService {
         } catch (Exception e) {
             throw new BangumiRecommendException("推荐结果数据损坏，请重新生成");
         }
+        // 封面地址在读取时映射（落库值始终是上游坐标），切换网络方案无需重算推荐结果
+        applyCoverMapping(list);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("generatedAt", r.getGeneratedAt());
         payload.put("collectionCount", r.getCollectionCount());
@@ -204,6 +209,24 @@ public class BangumiRecommendService {
         payload.put("dimensions", parseDimensions(r.getDimensions()));
         payload.put("list", list);
         return payload;
+    }
+
+    /**
+     * 把结果列表里的 {@code cover} 字段按当前图片方案映射为客户端地址。
+     */
+    @SuppressWarnings("unchecked")
+    private void applyCoverMapping(List<Object> list) {
+        if (list == null || list.isEmpty()) {
+            return;
+        }
+        for (Object item : list) {
+            if (item instanceof Map<?, ?> map) {
+                Object cover = ((Map<String, Object>) map).get("cover");
+                if (cover instanceof String url && !url.isBlank()) {
+                    ((Map<String, Object>) map).put("cover", bangumiImageUrlService.toClientUrl(url));
+                }
+            }
+        }
     }
 
     // ================================ 生成流程 ================================

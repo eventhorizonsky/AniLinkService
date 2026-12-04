@@ -61,6 +61,9 @@ public class BangumiSyncService {
     @Autowired
     private SiteConfigService siteConfigService;
 
+    @Autowired
+    private xyz.ezsky.anilink.service.bangumi.BangumiImageUrlService bangumiImageUrlService;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     /**
@@ -930,21 +933,16 @@ public class BangumiSyncService {
     }
 
     /**
-     * Resolve the image CDN base URL from the api.bgm.tv mirror config.
-     * The api mirror itself also serves the static image resources, so the
-     * mirror base URL is used directly. Falls back to the official lain.bgm.tv
-     * when no mirror is configured.
+     * Resolve the image CDN base URL for the current Bangumi network scheme.
+     *
+     * <p>Previously this derived the CDN base from the api.bgm.tv mirror config with
+     * a hard-coded {@code lain.} assumption. It now delegates to
+     * {@link xyz.ezsky.anilink.service.bangumi.BangumiImageUrlService}, which honours an
+     * explicitly configured image CDN base first and only then falls back to the
+     * {@code api.x -> lain.x} convention.</p>
      */
     private String resolveBangumiImageBase() {
-        String mirror = siteConfigService.getBangumiMirrorBaseUrl();
-        if (!StringUtils.hasText(mirror)) {
-            return "https://lain.bgm.tv";
-        }
-        String base = mirror.trim();
-        if (base.endsWith("/")) {
-            base = base.substring(0, base.length() - 1);
-        }
-        return base;
+        return bangumiImageUrlService.resolveImageBaseUrl();
     }
 
     /**

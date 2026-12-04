@@ -77,6 +77,44 @@ public class UpdateSiteConfigRequest {
     @Schema(description = "Bangumi Next API 镜像地址（next.bgm.tv）", example = "https://next.bgm.tv")
     private String bangumiNextMirrorBaseUrl;
 
+    @Schema(description = "Bangumi 镜像图片 CDN 基址（可选，留空则按 api.x→lain.x 惯例推导）",
+            example = "https://lain.bangumi.pro")
+    private String bangumiMirrorImageBaseUrl;
+
+    @Schema(description = "Bangumi 网络方案：DOH / PROXY / MIRROR", example = "DOH",
+            allowableValues = {"DOH", "PROXY", "MIRROR"})
+    private String bangumiNetworkMode;
+
+    @Schema(description = "Bangumi 图片下发方式：SERVER_CACHE / CLIENT_DIRECT（留空按方案联动）",
+            example = "SERVER_CACHE", allowableValues = {"SERVER_CACHE", "CLIENT_DIRECT"})
+    private String bangumiImageServing;
+
+    @Schema(description = "DoH 主端点", example = "https://cloudflare-dns.com/dns-query")
+    private String bangumiDohUrl;
+
+    @Schema(description = "DoH 备用端点（逗号分隔）",
+            example = "https://dns.alidns.com/resolve,https://doh.pub/dns-query")
+    private String bangumiDohFallbackUrls;
+
+    @Schema(description = "DoH 端点自身的直连 IP（host=ip，逗号分隔；用于避免解析 DoH 服务器时再次走被污染的 DNS）",
+            example = "cloudflare-dns.com=1.1.1.1,1.0.0.1")
+    private String bangumiDohBootstrapIps;
+
+    @Schema(description = "代理类型：HTTP / SOCKS", example = "HTTP", allowableValues = {"HTTP", "SOCKS"})
+    private String bangumiProxyType;
+
+    @Schema(description = "代理主机", example = "127.0.0.1")
+    private String bangumiProxyHost;
+
+    @Schema(description = "代理端口", example = "7890")
+    private Integer bangumiProxyPort;
+
+    @Schema(description = "代理用户名（可选）", example = "user")
+    private String bangumiProxyUsername;
+
+    @Schema(description = "代理密码（可选；不填则保持不变）", example = "password")
+    private String bangumiProxyPassword;
+
     @Schema(description = "是否开放注册", example = "false")
     private Boolean authRegisterEnabled;
 

@@ -45,6 +45,9 @@ public class AnimeFollowService {
 
     @Autowired
     private AnimeService animeService;
+
+    @Autowired
+    private xyz.ezsky.anilink.service.bangumi.BangumiImageUrlService bangumiImageUrlService;
     
     /**
      * 添加追番
@@ -343,6 +346,8 @@ public class AnimeFollowService {
     private AnimeFollowVO convertToVO(AnimeFollow follow) {
         AnimeFollowVO vo = new AnimeFollowVO();
         BeanUtils.copyProperties(follow, vo);
+        // DB 只存上游原始封面地址；下发时按当前 Bangumi 图片方案映射
+        vo.setImageUrl(bangumiImageUrlService.toClientUrl(follow.getImageUrl()));
         return vo;
     }
 }

@@ -32,6 +32,9 @@ public class DanmakuRecordService {
     @Autowired
     private AnimeRepository animeRepository;
 
+    @Autowired
+    private xyz.ezsky.anilink.service.bangumi.BangumiImageUrlService bangumiImageUrlService;
+
     /**
      * 获取用户的弹幕记录（分页）
      */
@@ -113,6 +116,7 @@ public class DanmakuRecordService {
         }
         Map<Long, String> imageMap = animeRepository.findByAnimeIdIn(animeIds).stream()
                 .collect(Collectors.toMap(Anime::getAnimeId, Anime::getImageUrl, (a, b) -> a));
-        vos.forEach(vo -> vo.setImageUrl(imageMap.getOrDefault(vo.getAnimeId(), null)));
+        vos.forEach(vo -> vo.setImageUrl(
+                bangumiImageUrlService.toClientUrl(imageMap.getOrDefault(vo.getAnimeId(), null))));
     }
 }

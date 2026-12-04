@@ -56,6 +56,9 @@ public class AnimeService {
     @Autowired
     private SiteConfigService siteConfigService;
 
+    @Autowired
+    private xyz.ezsky.anilink.service.bangumi.BangumiImageUrlService bangumiImageUrlService;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     // setter used by unit tests
@@ -604,6 +607,9 @@ public class AnimeService {
     private AnimeVO convertToVO(Anime anime) {
         AnimeVO animeVO = new AnimeVO();
         BeanUtils.copyProperties(anime, animeVO);
+        // DB 只存上游原始封面地址；下发时按当前 Bangumi 图片方案映射，
+        // 因此切换网络方案不需要改写任何数据。
+        animeVO.setImageUrl(bangumiImageUrlService.toClientUrl(anime.getImageUrl()));
         return animeVO;
     }
 
