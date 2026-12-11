@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.1](https://github.com/eventhorizonsky/AniLinkService/compare/v1.4.0...v1.4.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* 修复 PostgreSQL 下不带关键词的列表查询报 lower(bytea) 不存在 ([6cff729](https://github.com/eventhorizonsky/AniLinkService/commit/6cff72948eddbfe175c72f0ee8b01ee62fa877c7))
+
 ## [1.4.0](https://github.com/eventhorizonsky/AniLinkService/compare/v1.3.0...v1.4.0) (2026-09-11)
 
 
