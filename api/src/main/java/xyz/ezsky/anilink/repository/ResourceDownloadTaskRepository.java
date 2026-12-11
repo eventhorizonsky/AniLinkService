@@ -19,16 +19,9 @@ public interface ResourceDownloadTaskRepository extends BaseRepository<ResourceD
 
     boolean existsByMagnet(String magnet);
 
-    /*
-     * 注意：:keyword 必须显式 CAST(... AS string)。
-     * Hibernate 6 只在 IS NULL 与函数实参位置使用该参数，两者都不约束类型，于是参数被推断为
-     * Object；PostgreSQL 方言把“Object 类型的 null”按 VARBINARY(bytea) 绑定，导致
-     * '%'||lower(?)||'%' 变成 bytea 拼接，LOWER(bytea) 不存在 → SQLState 42883。
-     */
-
     @Query("SELECT t FROM ResourceDownloadTask t " +
             "WHERE (:status IS NULL OR t.status = :status) " +
-            "AND (:keyword IS NULL OR LOWER(t.title) LIKE CONCAT('%', LOWER(CAST(:keyword AS string)), '%')) " +
+            "AND (:keyword IS NULL OR LOWER(t.title) LIKE CONCAT('%', LOWER(:keyword), '%')) " +
             "ORDER BY t.createdAt DESC")
     Page<ResourceDownloadTask> searchTasks(@Param("status") ResourceDownloadTask.DownloadStatus status,
                                            @Param("keyword") String keyword,
@@ -36,7 +29,7 @@ public interface ResourceDownloadTaskRepository extends BaseRepository<ResourceD
 
     @Query("SELECT t FROM ResourceDownloadTask t " +
             "WHERE t.status IN :statuses " +
-            "AND (:keyword IS NULL OR LOWER(t.title) LIKE CONCAT('%', LOWER(CAST(:keyword AS string)), '%')) " +
+            "AND (:keyword IS NULL OR LOWER(t.title) LIKE CONCAT('%', LOWER(:keyword), '%')) " +
             "ORDER BY t.createdAt DESC")
     Page<ResourceDownloadTask> searchTasksInStatuses(@Param("statuses") List<ResourceDownloadTask.DownloadStatus> statuses,
                                                      @Param("keyword") String keyword,
@@ -44,13 +37,13 @@ public interface ResourceDownloadTaskRepository extends BaseRepository<ResourceD
 
     @Query("SELECT COUNT(t) FROM ResourceDownloadTask t " +
             "WHERE (:status IS NULL OR t.status = :status) " +
-            "AND (:keyword IS NULL OR LOWER(t.title) LIKE CONCAT('%', LOWER(CAST(:keyword AS string)), '%'))")
+            "AND (:keyword IS NULL OR LOWER(t.title) LIKE CONCAT('%', LOWER(:keyword), '%'))")
     long countTasks(@Param("status") ResourceDownloadTask.DownloadStatus status,
                     @Param("keyword") String keyword);
 
     @Query("SELECT COUNT(t) FROM ResourceDownloadTask t " +
             "WHERE t.status IN :statuses " +
-            "AND (:keyword IS NULL OR LOWER(t.title) LIKE CONCAT('%', LOWER(CAST(:keyword AS string)), '%'))")
+            "AND (:keyword IS NULL OR LOWER(t.title) LIKE CONCAT('%', LOWER(:keyword), '%'))")
     long countTasksInStatuses(@Param("statuses") List<ResourceDownloadTask.DownloadStatus> statuses,
                               @Param("keyword") String keyword);
 
