@@ -27,7 +27,7 @@ class BangumiImageUrlMappingTest {
                                            String mirrorBase,
                                            String mirrorImageBase) {
         BangumiNetworkSettings settings = new BangumiNetworkSettings(
-                mode, List.of(), List.of(), "HTTP", "", 0, "", "",
+                mode, List.of(), "HTTP", "", 0, "", "",
                 mirrorBase, mirrorBase, mirrorImageBase, serving);
         BangumiNetworkSettingsResolver resolver = new BangumiNetworkSettingsResolver() {
             @Override
@@ -49,7 +49,7 @@ class BangumiImageUrlMappingTest {
 
     @Test
     void serverCacheWrapsBangumiImageIntoProxyPath() {
-        BangumiImageUrlService svc = service(BangumiNetworkMode.DOH, BangumiImageServing.SERVER_CACHE, "", "");
+        BangumiImageUrlService svc = service(BangumiNetworkMode.ECH, BangumiImageServing.SERVER_CACHE, "", "");
         String out = svc.toClientUrl("https://lain.bgm.tv/pic/cover/l/a/b/123.jpg");
         assertNotNull(out);
         assertTrue(out.startsWith(BangumiImageUrlService.PROXY_PATH + "?u="), out);
@@ -82,7 +82,7 @@ class BangumiImageUrlMappingTest {
 
     @Test
     void foreignAndRelativeUrlsAreLeftUntouched() {
-        BangumiImageUrlService svc = service(BangumiNetworkMode.DOH, BangumiImageServing.SERVER_CACHE, "", "");
+        BangumiImageUrlService svc = service(BangumiNetworkMode.ECH, BangumiImageServing.SERVER_CACHE, "", "");
         String dandan = "https://assets.anixplayer.net/image/poster/medium/1.jpg";
         String relative = "/images/local.png";
         String dataUrl = "data:image/png;base64,AAAA";
@@ -93,9 +93,32 @@ class BangumiImageUrlMappingTest {
 
     @Test
     void protocolRelativeUrlIsNormalized() {
-        BangumiImageUrlService svc = service(BangumiNetworkMode.DOH, BangumiImageServing.SERVER_CACHE, "", "");
+        BangumiImageUrlService svc = service(BangumiNetworkMode.ECH, BangumiImageServing.SERVER_CACHE, "", "");
         String out = svc.toClientUrl("//lain.bgm.tv/pic/cover/l/1.jpg");
         assertTrue(out.startsWith(BangumiImageUrlService.PROXY_PATH + "?u="), out);
+    }
+
+    @Test
+    void legacyMirrorImageUrlIsCanonicalizedBackToOfficialCdn() {
+        BangumiImageUrlService svc = service(BangumiNetworkMode.ECH, BangumiImageServing.SERVER_CACHE, "", "");
+        String out = svc.toClientUrl("https://old.mirror.example/pic/cover/l/1.jpg");
+        assertTrue(out.startsWith(BangumiImageUrlService.PROXY_PATH + "?u="), out);
+        assertTrue(out.contains("lain.bgm.tv"), out);
+    }
+
+    @Test
+    void echModeIgnoresLeftoverMirrorConfigForImageUpstream() {
+        BangumiImageUrlService svc = service(BangumiNetworkMode.ECH, BangumiImageServing.SERVER_CACHE,
+                "https://api.oldmirror.example", "");
+        String out = svc.toClientUrl("https://api.oldmirror.example/pic/cover/l/1.jpg");
+        assertTrue(out.startsWith(BangumiImageUrlService.PROXY_PATH + "?u="), out);
+        assertTrue(out.contains("lain.bgm.tv"), out);
+        BangumiNetworkSettings mirrored = new BangumiNetworkSettings(
+                BangumiNetworkMode.ECH, List.of(), "HTTP", "", 0, "", "",
+                "https://api.oldmirror.example", "https://api.oldmirror.example",
+                "https://img.oldmirror.example", BangumiImageServing.SERVER_CACHE);
+        assertEquals("https://lain.bgm.tv", svc.resolveImageBaseUrl(mirrored));
+        assertFalse(svc.isAllowedHost("api.oldmirror.example"));
     }
 
     @Test

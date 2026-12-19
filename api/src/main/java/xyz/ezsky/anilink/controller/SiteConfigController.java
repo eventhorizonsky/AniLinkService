@@ -89,16 +89,15 @@ public class SiteConfigController {
     @PostMapping("bangumi-network/test")
     @SaCheckRole("super-admin")
     @Operation(summary = "测试 Bangumi 网络方案",
-            description = "按传入（或已保存）的方案配置实际发起连通性检查：DoH 解析、v0/p1 接口、图片 CDN、图片代理链路。结果不落库")
+            description = "按传入（或已保存）的方案配置实际发起连通性检查：ECH 配置解析与握手、v0/p1 接口、图片 CDN 与代理缓存。结果不落库")
     public ApiResponseVO<Map<String, Object>> testBangumiNetwork(
             @RequestBody(required = false) BangumiNetworkTestRequest request) {
         BangumiNetworkSettings settings = request == null
                 ? bangumiNetworkSettingsResolver.resolve()
                 : bangumiNetworkSettingsResolver.resolveWithOverrides(
                         request.getBangumiNetworkMode(),
-                        request.getBangumiDohUrl(),
-                        request.getBangumiDohFallbackUrls(),
-                        request.getBangumiDohBootstrapIps(),
+                        request.getBangumiEchDohUrl(),
+                        request.getBangumiEchDohFallbackUrls(),
                         request.getBangumiProxyType(),
                         request.getBangumiProxyHost(),
                         request.getBangumiProxyPort(),
@@ -106,8 +105,7 @@ public class SiteConfigController {
                         request.getBangumiProxyPassword(),
                         request.getBangumiMirrorBaseUrl(),
                         request.getBangumiNextMirrorBaseUrl(),
-                        request.getBangumiMirrorImageBaseUrl(),
-                        request.getBangumiImageServing());
+                        request.getBangumiMirrorImageBaseUrl());
 
         Map<String, Object> result = bangumiNetworkDiagnosticsService.diagnose(settings);
         boolean ok = Boolean.TRUE.equals(result.get("ok"));

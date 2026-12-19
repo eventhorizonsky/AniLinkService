@@ -1,6 +1,19 @@
+# ECH 助手：Java 17/21 的 JSSE / OkHttp 不支持 Encrypted Client Hello，
+# 由 Rust + Rustls 完成真正的 TLS 1.3 + ECH 握手。
+FROM rust:1.90-bookworm AS ech-helper
+WORKDIR /build
+RUN apt-get update && apt-get install -y --no-install-recommends cmake ninja-build nasm perl \
+    && rm -rf /var/lib/apt/lists/*
+COPY ech-helper/Cargo.toml ech-helper/Cargo.lock ./
+COPY ech-helper/src ./src
+RUN cargo build --release --locked
+
 # 运行 Spring Boot 仅需 JRE（比 JDK 小）。须与 frostwire jlibtorrent 预编译 .so 的 glibc 匹配：
 # `17-jdk` 无后缀时多为 Ubuntu noble；勿用 jammy，否则 JNI 会 LinkageError（Failed to load jlibtorrent）
 FROM eclipse-temurin:17-jre-noble
+
+COPY --from=ech-helper /build/target/release/anilink-ech-helper /usr/local/bin/anilink-ech-helper
+RUN chmod +x /usr/local/bin/anilink-ech-helper
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \

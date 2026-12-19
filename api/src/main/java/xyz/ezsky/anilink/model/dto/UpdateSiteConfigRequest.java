@@ -81,24 +81,17 @@ public class UpdateSiteConfigRequest {
             example = "https://lain.bangumi.pro")
     private String bangumiMirrorImageBaseUrl;
 
-    @Schema(description = "Bangumi 网络方案：DOH / PROXY / MIRROR", example = "DOH",
-            allowableValues = {"DOH", "PROXY", "MIRROR"})
+    @Schema(description = "Bangumi 网络方案：ECH / PROXY / MIRROR", example = "ECH",
+            allowableValues = {"ECH", "PROXY", "MIRROR"})
     private String bangumiNetworkMode;
 
-    @Schema(description = "Bangumi 图片下发方式：SERVER_CACHE / CLIENT_DIRECT（留空按方案联动）",
-            example = "SERVER_CACHE", allowableValues = {"SERVER_CACHE", "CLIENT_DIRECT"})
-    private String bangumiImageServing;
+    @Schema(description = "ECH 配置解析主端点（DoH，仅用于查询 cloudflare-ech.com 的 HTTPS 记录）",
+            example = "https://doh.pub/dns-query")
+    private String bangumiEchDohUrl;
 
-    @Schema(description = "DoH 主端点", example = "https://cloudflare-dns.com/dns-query")
-    private String bangumiDohUrl;
-
-    @Schema(description = "DoH 备用端点（逗号分隔）",
-            example = "https://dns.alidns.com/resolve,https://doh.pub/dns-query")
-    private String bangumiDohFallbackUrls;
-
-    @Schema(description = "DoH 端点自身的直连 IP（host=ip，逗号分隔；用于避免解析 DoH 服务器时再次走被污染的 DNS）",
-            example = "cloudflare-dns.com=1.1.1.1,1.0.0.1")
-    private String bangumiDohBootstrapIps;
+    @Schema(description = "ECH 配置解析备用端点（逗号分隔）",
+            example = "https://dns.alidns.com/resolve")
+    private String bangumiEchDohFallbackUrls;
 
     @Schema(description = "代理类型：HTTP / SOCKS", example = "HTTP", allowableValues = {"HTTP", "SOCKS"})
     private String bangumiProxyType;

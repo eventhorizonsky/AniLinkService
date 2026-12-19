@@ -1,0 +1,12 @@
+[package]
+name = "anilink-ech-helper"
+version = "0.1.0"
+edition = "2024"
+description = "Minimal ECH (Encrypted Client Hello) HTTP/1.1 transport for AniLinkService"
+license = "MIT"
+
+[dependencies]
+rustls = "=0.24.0-dev.4"
+rustls-util = "=0.24.0-dev.4"
+rustls-aws-lc-rs = "=0.24.0-dev.4"
+webpki-roots = "1.0.12"

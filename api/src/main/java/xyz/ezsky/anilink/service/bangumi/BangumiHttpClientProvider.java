@@ -3,6 +3,7 @@ package xyz.ezsky.anilink.service.bangumi;
 import lombok.extern.log4j.Log4j2;
 import okhttp3.Authenticator;
 import okhttp3.Credentials;
+import okhttp3.Dns;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -11,8 +12,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.net.Inet4Address;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -21,8 +26,14 @@ import java.util.concurrent.TimeUnit;
  * <p>按当前 {@link BangumiNetworkSettings} 构建并缓存客户端：方案或相关配置变化时自动重建
  * （{@link #cachedKey} 比对），配置保存后也会显式 {@link #invalidate()}。</p>
  *
- * <p>所有访问 Bangumi 的调用（接口代理、图片代理、连通性诊断）都必须从这里取 client，
- * 否则会出现"接口走了代理，图片却直连"的割裂现象。</p>
+ * <p>三种方案互斥：
+ * <ul>
+ *   <li>ECH：{@link EchOkHttpClient}，由 Rust 助手完成 TLS 1.3 + ECH，内层 SNI 加密；</li>
+ *   <li>PROXY：标准 OkHttp 经 HTTP / SOCKS 代理；</li>
+ *   <li>MIRROR：标准 OkHttp 直连镜像基址。</li>
+ * </ul>
+ * 所有访问 Bangumi 的调用（接口代理、图片代理、连通性诊断）都必须从这里取 client，
+ * 否则会出现"接口走了方案，图片却直连"的割裂现象。</p>
  */
 @Component
 @Log4j2
@@ -30,29 +41,30 @@ public class BangumiHttpClientProvider {
 
     private static final String USER_AGENT = "AniLinkService/1.0 (https://github.com/AniLink)";
 
+    /**
+     * 优先 IPv4：部分镜像同时有 A / AAAA，但 IPv6 线路可能极慢（能连上却卡在传输）。
+     * OkHttp 一旦连上 IPv6 就不会再切 IPv4，因此排序而非过滤，IPv6-only 环境仍可用。
+     */
+    private static final Dns PREFER_IPV4 = hostname -> preferIpv4(Dns.SYSTEM.lookup(hostname));
+
     @Autowired
     private BangumiNetworkSettingsResolver settingsResolver;
 
+    @Autowired
+    private BangumiEchTransport echTransport;
+
     private volatile CacheEntry cached;
 
-    /** 通用反序列化用的 JSON 请求头，供调用方复用。 */
     public static String userAgent() {
         return USER_AGENT;
     }
 
-    /**
-     * 取当前配置对应的客户端（带缓存）。
-     */
+    /** 取当前配置对应的客户端（带缓存）。 */
     public OkHttpClient getClient() {
         return getClient(settingsResolver.resolve());
     }
 
-    /**
-     * 取指定配置对应的客户端。
-     *
-     * <p>用于诊断：可以用"尚未保存的表单值"构建临时客户端，
-     * 但只有与当前生效配置完全一致时才复用缓存。</p>
-     */
+    /** 取指定配置对应的客户端；诊断时可用尚未保存的表单值。 */
     public OkHttpClient getClient(BangumiNetworkSettings settings) {
         BangumiNetworkSettings effective = settings == null ? settingsResolver.resolve() : settings;
         String key = effective.cacheKey();
@@ -68,10 +80,12 @@ public class BangumiHttpClientProvider {
             }
             OkHttpClient client = build(effective);
             cached = new CacheEntry(key, client);
-            log.info("Bangumi 出站客户端已构建：mode={}, proxy={}, doh={}",
+            log.info("Bangumi 出站客户端已构建：mode={}, echDoh={}, proxy={}",
                     effective.mode,
-                    effective.isProxyConfigured() ? effective.proxyType + " " + effective.proxyHost + ":" + effective.proxyPort : "无",
-                    effective.dohUrls);
+                    effective.echDohUrls,
+                    effective.isProxyConfigured()
+                            ? effective.proxyType + " " + effective.proxyHost + ":" + effective.proxyPort
+                            : "无");
             return client;
         }
     }
@@ -83,50 +97,39 @@ public class BangumiHttpClientProvider {
         }
     }
 
-    /**
-     * 构建客户端。三种方案互斥：
-     * <ul>
-     *   <li>DOH：注入 {@link JsonDohDns}，直连；</li>
-     *   <li>PROXY：注入 HTTP/SOCKS 代理（SOCKS 由代理侧解析 DNS）；</li>
-     *   <li>MIRROR：不注入任何网络特性，走系统默认。</li>
-     * </ul>
-     */
     private OkHttpClient build(BangumiNetworkSettings settings) {
-        OkHttpClient.Builder builder = baseBuilder();
-
         switch (settings.mode) {
-            case DOH -> {
-                if (!settings.dohUrls.isEmpty()) {
-                    builder.dns(new JsonDohDns(settings.dohUrls, settings.dohBootstrapIps));
-                } else {
-                    log.warn("Bangumi 方案为 DoH 但未配置端点，将使用系统 DNS");
-                }
-            }
-            case PROXY -> {
+            case ECH:
+                return new EchOkHttpClient(echTransport, settings.echDohUrls, 25_000L, true);
+            case PROXY: {
+                OkHttpClient.Builder builder = baseBuilder();
                 if (settings.isProxyConfigured()) {
                     Proxy.Type type = settings.isSocks() ? Proxy.Type.SOCKS : Proxy.Type.HTTP;
                     builder.proxy(new Proxy(type, new InetSocketAddress(settings.proxyHost, settings.proxyPort)));
-                    if (!settings.proxyUsername.isBlank()) {
-                        builder.proxyAuthenticator(proxyAuthenticator());
+                    if (!settings.isSocks() && !settings.proxyUsername.isBlank()) {
+                        builder.proxyAuthenticator(proxyAuthenticator(settings));
                     }
                 } else {
                     log.warn("Bangumi 方案为代理但未配置主机/端口，将直连");
                 }
+                return builder.build();
             }
-            case MIRROR -> {
-                // 镜像站方案：不使用 DoH / 代理，按镜像基址直连
-            }
+            case MIRROR:
+            default:
+                return baseBuilder().dns(PREFER_IPV4).build();
         }
-
-        return builder.build();
     }
 
     /**
      * 宽松超时的客户端：用于图片这类大对象传输。
-     * <p>与 {@link #getClient()} 共享同一套网络方案，只放宽超时。</p>
+     * <p>ECH 方案返回另一个 EchOkHttpClient（助手内部使用 20 秒 I/O 超时）；
+     * 代理 / 镜像方案沿用同一网络配置，只放宽 OkHttp 超时。</p>
      */
     public OkHttpClient getImageClient() {
         BangumiNetworkSettings settings = settingsResolver.resolve();
+        if (settings.mode == BangumiNetworkMode.ECH) {
+            return new EchOkHttpClient(echTransport, settings.echDohUrls, 30_000L, true);
+        }
         return getClient(settings).newBuilder()
                 .connectTimeout(8, TimeUnit.SECONDS)
                 .readTimeout(15, TimeUnit.SECONDS)
@@ -146,16 +149,16 @@ public class BangumiHttpClientProvider {
     }
 
     /**
-     * 代理认证：先不带凭据试一次，收到 407 后再补 Basic 头重试。
+     * HTTP 代理认证：先不带凭据试一次，收到 407 后再补 Basic 头重试。
+     * 注意使用传入的 settings，而不是再次读库，否则诊断尚未保存的表单密码会失效。
      */
-    private Authenticator proxyAuthenticator() {
-        BangumiNetworkSettings settings = settingsResolver.resolve();
+    private Authenticator proxyAuthenticator(BangumiNetworkSettings settings) {
         String credential = Credentials.basic(
                 settings.proxyUsername == null ? "" : settings.proxyUsername,
                 settings.proxyPassword == null ? "" : settings.proxyPassword);
         return (Route route, Response response) -> {
             if (response.request().header("Proxy-Authorization") != null) {
-                return null;   // 已经重试过，放弃
+                return null; // 已经重试过，放弃
             }
             Request authenticated = response.request().newBuilder()
                     .header("Proxy-Authorization", credential)
@@ -172,10 +175,29 @@ public class BangumiHttpClientProvider {
                 .header("Accept", "application/json");
     }
 
-    /** 阻断型 IOException，便于诊断区分网络层与协议层错误。 */
+    /** 判断是否超时，便于诊断区分网络层与协议层错误。 */
     public static boolean isTimeout(IOException e) {
         String message = e == null || e.getMessage() == null ? "" : e.getMessage().toLowerCase();
-        return message.contains("timeout") || message.contains("timed out");
+        return message.contains("timeout") || message.contains("timed out") || message.contains("超时");
+    }
+
+    /** IPv4 地址排在前面，其余（IPv6）保持原顺序。 */
+    static List<InetAddress> preferIpv4(List<InetAddress> addresses) {
+        if (addresses == null || addresses.size() < 2) {
+            return addresses == null ? List.of() : addresses;
+        }
+        List<InetAddress> result = new ArrayList<>(addresses.size());
+        for (InetAddress address : addresses) {
+            if (address instanceof Inet4Address) {
+                result.add(address);
+            }
+        }
+        for (InetAddress address : addresses) {
+            if (!(address instanceof Inet4Address)) {
+                result.add(address);
+            }
+        }
+        return result;
     }
 
     private record CacheEntry(String key, OkHttpClient client) {

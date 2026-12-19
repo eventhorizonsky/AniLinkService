@@ -157,8 +157,9 @@ public class BangumiImagePrefetchService {
         if (!StringUtils.hasText(url)) {
             return;
         }
-        if (imageUrlService.isBangumiImage(url)) {
-            urls.add(url.trim());
+        String canonical = imageUrlService.toUpstreamUrl(url.trim());
+        if (imageUrlService.isBangumiImage(canonical)) {
+            urls.add(canonical);
         }
     }
 

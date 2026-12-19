@@ -28,7 +28,7 @@ import java.util.Optional;
  *
  * <pre>GET /api/images/bgm?u=&lt;urlencoded 上游地址&gt;</pre>
  *
- * <p>用于 "图片走服务器代理" 的两种网络方案（DoH / 代理）。浏览器只与本服务通信，
+ * <p>用于 "图片走服务器代理" 的两种网络方案（ECH / 代理）。浏览器只与本服务通信，
  * 上游的 DNS 污染、SNI 阻断、镜像可用性问题都由服务端侧的网络方案消化。</p>
  *
  * <p>安全约束（避免退化成任意 URL 开放代理 / SSRF）：

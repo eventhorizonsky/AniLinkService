@@ -10,7 +10,7 @@ import java.util.Locale;
  *   <li>{@link #CLIENT_DIRECT} —— 浏览器直连上游 / 镜像 CDN。</li>
  * </ul>
  *
- * <p>未显式配置时按网络方案推导：DOH/PROXY 默认服务端缓存，MIRROR 默认客户端直连。</p>
+ * <p>当前由网络方案固定推导：ECH/PROXY 走服务端缓存，MIRROR 走客户端直连。</p>
  */
 public enum BangumiImageServing {
 

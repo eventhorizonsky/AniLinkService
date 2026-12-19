@@ -16,10 +16,12 @@ public final class BangumiNetworkSettings {
 
     public final BangumiNetworkMode mode;
 
-    /** DoH 端点（逗号分隔的原始配置，首个为主端点）。 */
-    public final List<String> dohUrls;
-    /** DoH 端点自身的直连 IP（host → ip 列表），用于避免"解析 DoH 服务器"这一步被污染。 */
-    public final List<String> dohBootstrapIps;
+    /**
+     * ECH 配置解析端点（DoH）。注意：这些端点只用于查询
+     * {@code cloudflare-ech.com} 的 HTTPS 记录以取得 ECHConfigList，
+     * 不用于解析目标域名，也不等于 ECH 本身。
+     */
+    public final List<String> echDohUrls;
 
     /** 代理类型：HTTP / SOCKS。 */
     public final String proxyType;
@@ -35,11 +37,14 @@ public final class BangumiNetworkSettings {
     /** 镜像图片 CDN 基址；空串表示按镜像基址推导。 */
     public final String mirrorImageBaseUrl;
 
+    /**
+     * 图片下发方式由网络方案固定决定：ECH / PROXY 走服务端代理并缓存，
+     * MIRROR 由客户端直连镜像图片 CDN。
+     */
     public final BangumiImageServing imageServing;
 
     public BangumiNetworkSettings(BangumiNetworkMode mode,
-                                  List<String> dohUrls,
-                                  List<String> dohBootstrapIps,
+                                  List<String> echDohUrls,
                                   String proxyType,
                                   String proxyHost,
                                   int proxyPort,
@@ -50,8 +55,7 @@ public final class BangumiNetworkSettings {
                                   String mirrorImageBaseUrl,
                                   BangumiImageServing imageServing) {
         this.mode = mode == null ? BangumiNetworkMode.MIRROR : mode;
-        this.dohUrls = dohUrls == null ? List.of() : List.copyOf(dohUrls);
-        this.dohBootstrapIps = dohBootstrapIps == null ? List.of() : List.copyOf(dohBootstrapIps);
+        this.echDohUrls = echDohUrls == null ? List.of() : List.copyOf(echDohUrls);
         this.proxyType = normalizeType(proxyType);
         this.proxyHost = trimToEmpty(proxyHost);
         this.proxyPort = Math.max(0, proxyPort);
@@ -60,9 +64,7 @@ public final class BangumiNetworkSettings {
         this.mirrorBaseUrl = stripTrailingSlash(mirrorBaseUrl);
         this.nextMirrorBaseUrl = stripTrailingSlash(nextMirrorBaseUrl);
         this.mirrorImageBaseUrl = stripTrailingSlash(mirrorImageBaseUrl);
-        this.imageServing = imageServing == null
-                ? BangumiImageServing.defaultFor(this.mode)
-                : imageServing;
+        this.imageServing = BangumiImageServing.defaultFor(this.mode);
     }
 
     public boolean isSocks() {
@@ -84,15 +86,12 @@ public final class BangumiNetworkSettings {
     /**
      * 客户端缓存键：方案 + 所有会影响连接的字段。
      *
-     * <p>代理密码只以哈希参与，既避免明文进日志/内存键，又能保证"改密码即换客户端"——
-     * 这样 {@link BangumiHttpClientProvider} 不需要被 SiteConfigService 反向依赖，
-     * 也就不会形成 bean 循环。</p>
+     * <p>代理密码只以哈希参与，既避免明文进日志/内存键，又能保证"改密码即换客户端"。</p>
      */
     public String cacheKey() {
         return String.join("|",
                 mode.name(),
-                String.join(",", dohUrls),
-                String.join(",", dohBootstrapIps),
+                String.join(",", echDohUrls),
                 proxyType, proxyHost, String.valueOf(proxyPort),
                 proxyUsername, passwordFingerprint(),
                 mirrorBaseUrl, nextMirrorBaseUrl, mirrorImageBaseUrl,

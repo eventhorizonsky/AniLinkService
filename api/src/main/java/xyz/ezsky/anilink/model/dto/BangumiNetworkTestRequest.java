@@ -13,20 +13,14 @@ import lombok.Data;
 @Schema(description = "Bangumi 网络方案连通性测试请求")
 public class BangumiNetworkTestRequest {
 
-    @Schema(description = "网络方案：DOH / PROXY / MIRROR", example = "DOH")
+    @Schema(description = "网络方案：ECH / PROXY / MIRROR", example = "ECH")
     private String bangumiNetworkMode;
 
-    @Schema(description = "图片下发方式：SERVER_CACHE / CLIENT_DIRECT", example = "SERVER_CACHE")
-    private String bangumiImageServing;
+    @Schema(description = "ECH 配置解析主端点（DoH）", example = "https://doh.pub/dns-query")
+    private String bangumiEchDohUrl;
 
-    @Schema(description = "DoH 主端点", example = "https://cloudflare-dns.com/dns-query")
-    private String bangumiDohUrl;
-
-    @Schema(description = "DoH 备用端点（逗号分隔）")
-    private String bangumiDohFallbackUrls;
-
-    @Schema(description = "DoH 端点直连 IP（host=ip，逗号分隔）")
-    private String bangumiDohBootstrapIps;
+    @Schema(description = "ECH 配置解析备用端点（逗号分隔）")
+    private String bangumiEchDohFallbackUrls;
 
     @Schema(description = "代理类型：HTTP / SOCKS", example = "HTTP")
     private String bangumiProxyType;

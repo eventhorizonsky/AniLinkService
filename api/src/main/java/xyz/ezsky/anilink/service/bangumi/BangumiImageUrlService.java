@@ -21,7 +21,7 @@ import java.util.Set;
  * <pre>
  * DB:  https://lain.bgm.tv/pic/cover/l/a/b/123.jpg      ← 永远不变
  *   ↓ toClientUrl()
- * SERVER_CACHE   → /api/images/bgm?u=https%3A%2F%2Flain.bgm.tv%2F...
+ * SERVER_CACHE   → /api/images/bgm?u=https%3A%2F%2Flain.bgm.tv%2F...（ECH / 代理）
  * CLIENT_DIRECT  → https://lain.&lt;镜像域名&gt;/pic/cover/l/a/b/123.jpg
  * </pre>
  */
@@ -64,7 +64,11 @@ public class BangumiImageUrlService {
             return upstreamUrl;
         }
         String url = normalize(upstreamUrl);
-        if (url == null || !isBangumiImage(url)) {
+        if (url == null) {
+            return upstreamUrl;
+        }
+        url = canonicalUpstream(url);
+        if (!isBangumiImage(url)) {
             // 弹弹 CDN、本地相对路径、data: 等一律不处理
             return upstreamUrl;
         }
@@ -87,7 +91,55 @@ public class BangumiImageUrlService {
         if (FOREIGN_HOSTS.contains(host)) {
             return false;
         }
-        return isAllowedHost(host);
+        if (isAllowedHost(host)) {
+            return true;
+        }
+        // 历史版本的自愈逻辑会把镜像主机写进 DB；这些地址的路径仍是 Bangumi
+        // 封面路径（/pic、/r、/img）。把它们识别为 Bangumi 图片并在出站时
+        // 规范化回官方 lain.bgm.tv，避免升级到 ECH/代理后历史封面漏出缓存。
+        return looksLikeBangumiImagePath(upstreamUrl);
+    }
+
+    private String canonicalUpstream(String url) {
+        String host = extractHost(url);
+        if (host == null || FOREIGN_HOSTS.contains(host)) {
+            return url;
+        }
+        boolean official = OFFICIAL_HOSTS.contains(host)
+                || host.endsWith(".bgm.tv") || host.endsWith(".chii.in");
+        if (official) {
+            return url;
+        }
+        BangumiNetworkSettings settings = settingsResolver.resolve();
+        // ECH / 代理方案的回源固定走官方上游，旧镜像配置残留不能把图片带离 ECH 通道。
+        if (settings.mode != BangumiNetworkMode.MIRROR) {
+            return looksLikeBangumiImagePath(url)
+                    ? "https://" + OFFICIAL_IMAGE_HOST + extractPathAndQuery(url) : url;
+        }
+        if (isAllowedHost(host)) {
+            return url;
+        }
+        if (looksLikeBangumiImagePath(url)) {
+            return "https://" + OFFICIAL_IMAGE_HOST + extractPathAndQuery(url);
+        }
+        return url;
+    }
+
+    /**
+     * 把历史镜像 URL 规范化回官方上游地址（缓存键 / 预取 / 回源使用）。
+     * 对已经是官方或当前镜像的地址原样返回。
+     */
+    public String toUpstreamUrl(String upstreamUrl) {
+        String url = normalize(upstreamUrl);
+        if (url == null) {
+            return upstreamUrl;
+        }
+        return canonicalUpstream(url);
+    }
+
+    private boolean looksLikeBangumiImagePath(String url) {
+        String path = extractPathAndQuery(url);
+        return path.startsWith("/pic/") || path.startsWith("/r/") || path.startsWith("/img/");
     }
 
     /**
@@ -106,6 +158,11 @@ public class BangumiImageUrlService {
         }
         if (OFFICIAL_HOSTS.contains(host) || host.endsWith(".bgm.tv") || host.endsWith(".chii.in")) {
             return true;
+        }
+        // ECH / 代理方案的回源通道固定走官方上游；历史残留的镜像配置不能
+        // 把图片请求带离 ECH / 代理通道，也不能放宽 SSRF 白名单。
+        if (settingsResolver.resolve().mode != BangumiNetworkMode.MIRROR) {
+            return false;
         }
         return configuredMirrorHosts().contains(host);
     }
@@ -131,6 +188,11 @@ public class BangumiImageUrlService {
     }
 
     public String resolveImageBaseUrl(BangumiNetworkSettings settings) {
+        // 服务端代理方案（ECH / 代理）固定从官方图片 CDN 取图；
+        // 即使数据库里还留着切方案前的镜像地址，也不能用它做诊断探测或回源。
+        if (settings.mode != BangumiNetworkMode.MIRROR) {
+            return "https://" + OFFICIAL_IMAGE_HOST;
+        }
         if (StringUtils.hasText(settings.mirrorImageBaseUrl)) {
             return settings.mirrorImageBaseUrl;
         }

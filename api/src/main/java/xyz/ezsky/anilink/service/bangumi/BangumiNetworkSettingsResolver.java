@@ -17,22 +17,10 @@ import java.util.List;
 @Component
 public class BangumiNetworkSettingsResolver {
 
-    /**
-     * 默认 DoH 端点。
-     *
-     * <p>实测结论（国内网络，针对 Bangumi 域名）：
-     * <ul>
-     *   <li>{@code doh.pub} / DNSPod（{@code 1.12.12.12} / {@code 120.53.53.53}）返回真实地址；</li>
-     *   <li>AliDNS（{@code dns.alidns.com}）虽然 DoH 通道可达，但**上游解析结果被污染**，
-     *       会返回与 Bangumi 无关的 IP，因此不能作为首选；</li>
-     *   <li>Cloudflare / Google 的 DoH 在国内多数网络不可达，仅作为用户可选项。</li>
-     * </ul>
-     * 故主端点选 doh.pub，备用为同厂商的 IP 直连端点，AliDNS 保留在最后兜底。</p>
-     */
-    public static final String DEFAULT_DOH_URL = "https://doh.pub/dns-query";
-    /** 默认备用 DoH 端点（DNSPod 同厂商 IP 直连 + AliDNS 兜底）。 */
-    public static final String DEFAULT_DOH_FALLBACKS =
-            "https://1.12.12.12/dns-query,https://120.53.53.53/dns-query,https://dns.alidns.com/resolve";
+    /** 默认 ECH 配置解析端点（DoH wire-format）。 */
+    public static final String DEFAULT_DOH_URL = BangumiEchConfigResolver.DEFAULT_DOH_URL;
+    /** 默认备用端点（AliDNS JSON API，支持 HTTPS 记录）。 */
+    public static final String DEFAULT_DOH_FALLBACKS = BangumiEchConfigResolver.DEFAULT_DOH_FALLBACKS;
 
     @Autowired
     private SiteConfigService siteConfigService;
@@ -40,13 +28,9 @@ public class BangumiNetworkSettingsResolver {
     /** 读取当前生效配置。 */
     public BangumiNetworkSettings resolve() {
         BangumiNetworkMode mode = BangumiNetworkMode.parse(siteConfigService.getBangumiNetworkMode());
-        BangumiImageServing serving = BangumiImageServing.parse(
-                siteConfigService.getBangumiImageServing(), mode);
-
         return new BangumiNetworkSettings(
                 mode,
-                parseDohUrls(siteConfigService.getBangumiDohUrl(), siteConfigService.getBangumiDohFallbackUrls()),
-                parseList(siteConfigService.getBangumiDohBootstrapIps()),
+                parseDohUrls(siteConfigService.getBangumiEchDohUrl(), siteConfigService.getBangumiEchDohFallbackUrls()),
                 siteConfigService.getBangumiProxyType(),
                 siteConfigService.getBangumiProxyHost(),
                 intOrDefault(siteConfigService.getBangumiProxyPort()),
@@ -55,7 +39,7 @@ public class BangumiNetworkSettingsResolver {
                 siteConfigService.getBangumiMirrorBaseUrl(),
                 siteConfigService.getBangumiNextMirrorBaseUrl(),
                 siteConfigService.getBangumiMirrorImageBaseUrl(),
-                serving
+                BangumiImageServing.defaultFor(mode)
         );
     }
 
@@ -64,9 +48,8 @@ public class BangumiNetworkSettingsResolver {
      * 参数为 null 的字段沿用已保存配置。
      */
     public BangumiNetworkSettings resolveWithOverrides(String modeRaw,
-                                                      String dohUrl,
-                                                      String dohFallbacks,
-                                                      String dohBootstrapIps,
+                                                      String echDohUrl,
+                                                      String echDohFallbacks,
                                                       String proxyType,
                                                       String proxyHost,
                                                       Integer proxyPort,
@@ -74,30 +57,21 @@ public class BangumiNetworkSettingsResolver {
                                                       String proxyPassword,
                                                       String mirrorBaseUrl,
                                                       String nextMirrorBaseUrl,
-                                                      String mirrorImageBaseUrl,
-                                                      String imageServingRaw) {
+                                                      String mirrorImageBaseUrl) {
         BangumiNetworkSettings saved = resolve();
 
         BangumiNetworkMode mode = modeRaw == null ? saved.mode : BangumiNetworkMode.parse(modeRaw);
-        BangumiImageServing serving = imageServingRaw == null
-                ? (mode == saved.mode ? saved.imageServing : BangumiImageServing.defaultFor(mode))
-                : BangumiImageServing.parse(imageServingRaw, mode);
-
-        String effectiveDohUrl = dohUrl == null ? null : dohUrl;
-        String effectiveFallbacks = dohFallbacks == null ? null : dohFallbacks;
-
-        List<String> dohUrls;
-        if (effectiveDohUrl == null && effectiveFallbacks == null) {
-            dohUrls = saved.dohUrls;
+        List<String> echDohUrls;
+        if (echDohUrl == null && echDohFallbacks == null) {
+            echDohUrls = saved.echDohUrls;
         } else {
-            String primary = effectiveDohUrl != null ? effectiveDohUrl : String.join(",", saved.dohUrls);
-            dohUrls = parseDohUrls(primary, effectiveFallbacks);
+            String primary = echDohUrl != null ? echDohUrl : String.join(",", saved.echDohUrls);
+            echDohUrls = parseDohUrls(primary, echDohFallbacks);
         }
 
         return new BangumiNetworkSettings(
                 mode,
-                dohUrls,
-                dohBootstrapIps == null ? saved.dohBootstrapIps : parseList(dohBootstrapIps),
+                echDohUrls,
                 proxyType == null ? saved.proxyType : proxyType,
                 proxyHost == null ? saved.proxyHost : proxyHost,
                 proxyPort == null ? saved.proxyPort : Math.max(0, proxyPort),
@@ -106,7 +80,7 @@ public class BangumiNetworkSettingsResolver {
                 mirrorBaseUrl == null ? saved.mirrorBaseUrl : mirrorBaseUrl,
                 nextMirrorBaseUrl == null ? saved.nextMirrorBaseUrl : nextMirrorBaseUrl,
                 mirrorImageBaseUrl == null ? saved.mirrorImageBaseUrl : mirrorImageBaseUrl,
-                serving
+                BangumiImageServing.defaultFor(mode)
         );
     }
 
@@ -132,7 +106,6 @@ public class BangumiNetworkSettingsResolver {
         if (url.startsWith("//")) {
             url = "https:" + url;
         } else if (!url.startsWith("http://") && !url.startsWith("https://")) {
-            // 允许只填主机名，默认补 https 与标准路径
             url = "https://" + url;
             if (!url.contains("/dns-query") && !url.contains("/resolve")) {
                 url = url + "/dns-query";
@@ -141,20 +114,6 @@ public class BangumiNetworkSettingsResolver {
         if (!result.contains(url)) {
             result.add(url);
         }
-    }
-
-    private static List<String> parseList(String raw) {
-        List<String> result = new ArrayList<>(4);
-        if (!StringUtils.hasText(raw)) {
-            return result;
-        }
-        for (String item : raw.split("[,\\s]+")) {
-            String v = item.trim();
-            if (!v.isEmpty() && !result.contains(v)) {
-                result.add(v);
-            }
-        }
-        return result;
     }
 
     private static int intOrDefault(Integer value) {

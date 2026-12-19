@@ -61,12 +61,13 @@ public class SiteConfigService {
     private static final String RSS_PROXY_PORT = "rss_proxy_port";
     private static final String BANGUMI_MIRROR_BASE_URL = "bangumi_mirror_base_url";
     private static final String BANGUMI_NEXT_MIRROR_BASE_URL = "bangumi_next_mirror_base_url";
-    // ===== Bangumi 网络方案（三选一）与图片下发 =====
+    // ===== Bangumi 网络方案（三选一） =====
     private static final String BANGUMI_NETWORK_MODE = "bangumi_network_mode";
-    private static final String BANGUMI_IMAGE_SERVING = "bangumi_image_serving";
-    private static final String BANGUMI_DOH_URL = "bangumi_doh_url";
-    private static final String BANGUMI_DOH_FALLBACK_URLS = "bangumi_doh_fallback_urls";
-    private static final String BANGUMI_DOH_BOOTSTRAP_IPS = "bangumi_doh_bootstrap_ips";
+    private static final String BANGUMI_ECH_DOH_URL = "bangumi_ech_doh_url";
+    private static final String BANGUMI_ECH_DOH_FALLBACK_URLS = "bangumi_ech_doh_fallback_urls";
+    // 旧版 DoH 方案的配置键，仅用于升级时读取并迁移
+    private static final String LEGACY_BANGUMI_DOH_URL = "bangumi_doh_url";
+    private static final String LEGACY_BANGUMI_DOH_FALLBACK_URLS = "bangumi_doh_fallback_urls";
     private static final String BANGUMI_PROXY_TYPE = "bangumi_proxy_type";
     private static final String BANGUMI_PROXY_HOST = "bangumi_proxy_host";
     private static final String BANGUMI_PROXY_PORT = "bangumi_proxy_port";
@@ -155,9 +156,8 @@ public class SiteConfigService {
         vo.setBangumiMirrorImageBaseUrl(getBangumiMirrorImageBaseUrl());
         vo.setBangumiNetworkMode(getBangumiNetworkMode());
         vo.setBangumiImageServing(getBangumiImageServing());
-        vo.setBangumiDohUrl(getBangumiDohUrl());
-        vo.setBangumiDohFallbackUrls(getBangumiDohFallbackUrls());
-        vo.setBangumiDohBootstrapIps(getBangumiDohBootstrapIps());
+        vo.setBangumiEchDohUrl(getBangumiEchDohUrl());
+        vo.setBangumiEchDohFallbackUrls(getBangumiEchDohFallbackUrls());
         vo.setBangumiProxyType(getBangumiProxyType());
         vo.setBangumiProxyHost(getBangumiProxyHost());
         vo.setBangumiProxyPort(getBangumiProxyPort());
@@ -501,8 +501,8 @@ public class SiteConfigService {
     }
 
     /**
-     * Bangumi 网络方案：DOH / PROXY / MIRROR。
-     * <p>读取时统一归一化为大写，兼容历史/手工写入的小写值。</p>
+     * Bangumi 网络方案：ECH / PROXY / MIRROR。
+     * <p>读取时统一归一化为大写，兼容历史/手工写入的小写值与旧版 DOH。</p>
      */
     public String getBangumiNetworkMode() {
         String raw = getConfigValue(BANGUMI_NETWORK_MODE);
@@ -513,31 +513,30 @@ public class SiteConfigService {
     }
 
     /**
-     * 图片下发方式：SERVER_CACHE / CLIENT_DIRECT。
-     * <p>未配置时按当前网络方案联动推导，保证前后端看到同一个默认值。</p>
+     * 图片下发方式由网络方案固定推导：ECH/PROXY 服务端代理缓存，MIRROR 客户端直连。
+     * 旧的独立开关不再生效，避免出现"ECH + 客户端直连图片"这种自相矛盾的组合。
      */
     public String getBangumiImageServing() {
-        String raw = getConfigValue(BANGUMI_IMAGE_SERVING);
-        if (raw == null || raw.isBlank()) {
-            return "MIRROR".equals(getBangumiNetworkMode()) ? "CLIENT_DIRECT" : "SERVER_CACHE";
-        }
-        return normalizeImageServing(raw);
+        return "MIRROR".equals(getBangumiNetworkMode()) ? "CLIENT_DIRECT" : "SERVER_CACHE";
     }
 
     /**
-     * 历史（v1 版）默认 DoH 端点。
-     *
-     * <p>该端点虽然 DoH 通道可达，但对 Bangumi 域名的**解析结果会被污染**（实测返回
-     * Facebook / Verizon 等无关网段），并不能真正绕开投毒。它曾经被写成默认值，
-     * 因此在老实例里可能已被持久化为「用户配置」——这里把它视同未配置，
-     * 让新的推荐端点接管，避免升级后仍然拿着一个已知无效的地址。</p>
+     * 历史 v1 默认 DoH 端点。旧版把 DoH 当成"ECH 方案"，且该默认值解析结果被污染；
+     * 升级时视同未配置，让新的 ECH 配置解析默认值接管。
      */
     private static final String LEGACY_DEFAULT_DOH_URL = "https://dns.alidns.com/resolve";
     private static final String LEGACY_DEFAULT_DOH_FALLBACKS =
             "https://doh.pub/dns-query,https://cloudflare-dns.com/dns-query";
 
-    public String getBangumiDohUrl() {
-        String url = getConfigValue(BANGUMI_DOH_URL);
+    /**
+     * ECH 配置解析端点（DoH）。只用于取 cloudflare-ech.com 的 HTTPS 记录，
+     * 不是 ECH 本身，也不用于解析 Bangumi 目标域名。
+     */
+    public String getBangumiEchDohUrl() {
+        String url = getConfigValue(BANGUMI_ECH_DOH_URL);
+        if (url == null || url.isBlank()) {
+            url = getConfigValue(LEGACY_BANGUMI_DOH_URL);
+        }
         if (url == null || url.isBlank()
                 || LEGACY_DEFAULT_DOH_URL.equals(url.trim())) {
             return xyz.ezsky.anilink.service.bangumi.BangumiNetworkSettingsResolver.DEFAULT_DOH_URL;
@@ -545,18 +544,16 @@ public class SiteConfigService {
         return url.trim();
     }
 
-    public String getBangumiDohFallbackUrls() {
-        String urls = getConfigValue(BANGUMI_DOH_FALLBACK_URLS);
+    public String getBangumiEchDohFallbackUrls() {
+        String urls = getConfigValue(BANGUMI_ECH_DOH_FALLBACK_URLS);
+        if (urls == null || urls.isBlank()) {
+            urls = getConfigValue(LEGACY_BANGUMI_DOH_FALLBACK_URLS);
+        }
         if (urls == null || urls.isBlank()
                 || LEGACY_DEFAULT_DOH_FALLBACKS.equals(urls.trim())) {
             return xyz.ezsky.anilink.service.bangumi.BangumiNetworkSettingsResolver.DEFAULT_DOH_FALLBACKS;
         }
         return urls.trim();
-    }
-
-    public String getBangumiDohBootstrapIps() {
-        String ips = getConfigValue(BANGUMI_DOH_BOOTSTRAP_IPS);
-        return ips == null ? null : ips.trim();
     }
 
     public String getBangumiProxyType() {
@@ -656,24 +653,15 @@ public class SiteConfigService {
 
         if (request.getBangumiNetworkMode() != null) {
             String mode = normalizeNetworkMode(request.getBangumiNetworkMode());
-            saveOrUpdateConfig(BANGUMI_NETWORK_MODE, mode, "Bangumi 网络方案（DOH/PROXY/MIRROR）");
+            saveOrUpdateConfig(BANGUMI_NETWORK_MODE, mode, "Bangumi 网络方案（ECH/PROXY/MIRROR）");
             networkChanged = true;
         }
-        if (request.getBangumiImageServing() != null) {
-            String serving = normalizeImageServing(request.getBangumiImageServing());
-            saveOrUpdateConfig(BANGUMI_IMAGE_SERVING, serving, "Bangumi 图片下发方式（SERVER_CACHE/CLIENT_DIRECT）");
+        if (request.getBangumiEchDohUrl() != null) {
+            saveOrUpdateConfig(BANGUMI_ECH_DOH_URL, request.getBangumiEchDohUrl().trim(), "Bangumi ECH 配置解析主端点（DoH）");
             networkChanged = true;
         }
-        if (request.getBangumiDohUrl() != null) {
-            saveOrUpdateConfig(BANGUMI_DOH_URL, request.getBangumiDohUrl().trim(), "Bangumi DoH 主端点");
-            networkChanged = true;
-        }
-        if (request.getBangumiDohFallbackUrls() != null) {
-            saveOrUpdateConfig(BANGUMI_DOH_FALLBACK_URLS, request.getBangumiDohFallbackUrls().trim(), "Bangumi DoH 备用端点");
-            networkChanged = true;
-        }
-        if (request.getBangumiDohBootstrapIps() != null) {
-            saveOrUpdateConfig(BANGUMI_DOH_BOOTSTRAP_IPS, request.getBangumiDohBootstrapIps().trim(), "Bangumi DoH 端点直连 IP");
+        if (request.getBangumiEchDohFallbackUrls() != null) {
+            saveOrUpdateConfig(BANGUMI_ECH_DOH_FALLBACK_URLS, request.getBangumiEchDohFallbackUrls().trim(), "Bangumi ECH 配置解析备用端点（DoH）");
             networkChanged = true;
         }
         if (request.getBangumiProxyType() != null) {
@@ -707,6 +695,7 @@ public class SiteConfigService {
         }
         if (request.getBangumiMirrorImageBaseUrl() != null) {
             saveOrUpdateConfig(BANGUMI_MIRROR_IMAGE_BASE_URL, request.getBangumiMirrorImageBaseUrl().trim(), "Bangumi 镜像图片 CDN 基址");
+            networkChanged = true;
         }
 
         if (networkChanged) {
@@ -718,15 +707,10 @@ public class SiteConfigService {
     private String normalizeNetworkMode(String raw) {
         String value = raw == null ? "" : raw.trim().toUpperCase(java.util.Locale.ROOT);
         return switch (value) {
-            case "DOH" -> "DOH";
+            case "DOH", "ECH" -> "ECH";
             case "PROXY" -> "PROXY";
             default -> "MIRROR";
         };
-    }
-
-    private String normalizeImageServing(String raw) {
-        String value = raw == null ? "" : raw.trim().toUpperCase(java.util.Locale.ROOT);
-        return "CLIENT_DIRECT".equals(value) ? "CLIENT_DIRECT" : "SERVER_CACHE";
     }
 
     private String normalizeProxyType(String raw) {

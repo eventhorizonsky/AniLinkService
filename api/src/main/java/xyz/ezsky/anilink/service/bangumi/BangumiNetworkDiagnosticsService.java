@@ -9,7 +9,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.io.IOException;
-import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -27,18 +26,18 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * <p>检查项随方案不同：
  * <ul>
- *   <li>DOH：各目标域名的 DoH 解析 → v0 接口 → p1 接口 → 图片 CDN → 服务端图片代理链路；</li>
- *   <li>PROXY：代理连通（经代理取 v0）→ p1 → 图片 → 代理链路；</li>
- *   <li>MIRROR：镜像 v0 → 镜像 p1 → 镜像图片基址。</li>
+ *   <li>ECH：从 DoH 获取 cloudflare-ech.com 的 ECHConfigList → 真实 TLS 1.3 + ECH 握手并访问
+ *       v0 / p1 / 图片 CDN → 服务端图片代理缓存目录；</li>
+ *   <li>PROXY：经代理访问 v0 / p1 / 图片 → 缓存目录；</li>
+ *   <li>MIRROR：镜像 v0 / p1 → 镜像图片基址。</li>
  * </ul>
- * 所有检查并发执行、单步 8 秒超时、整体不超过约 10 秒；结果不落库。</p>
+ * 所有检查并发执行、单步 15 秒超时；结果不落库。</p>
  */
 @Service
 @Log4j2
 public class BangumiNetworkDiagnosticsService {
 
-    /** 单步超时 */
-    private static final long STEP_TIMEOUT_MS = 8000L;
+    private static final long STEP_TIMEOUT_MS = 15000L;
 
     /** 用于探测图片的一张稳定小图（官方 no_icon 占位图）。 */
     private static final String PROBE_IMAGE_PATH = "/img/no_icon_subject.png";
@@ -58,12 +57,12 @@ public class BangumiNetworkDiagnosticsService {
     @Autowired
     private BangumiImageUrlService imageUrlService;
 
-    /**
-     * 执行一轮诊断。
-     *
-     * @param settings 待测配置（可来自未保存表单）
-     * @return 逐项结果
-     */
+    @Autowired
+    private BangumiEchTransport echTransport;
+
+    @Autowired
+    private BangumiImageCacheService imageCacheService;
+
     public Map<String, Object> diagnose(BangumiNetworkSettings settings) {
         if (!running.compareAndSet(false, true)) {
             Map<String, Object> busy = new LinkedHashMap<>();
@@ -75,28 +74,28 @@ public class BangumiNetworkDiagnosticsService {
         }
         long startedAt = System.currentTimeMillis();
         try {
-            OkHttpClient client = clientProvider.getClient(settings).newBuilder()
-                    .callTimeout(STEP_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
-                    .build();
-
+            OkHttpClient client = settings.mode == BangumiNetworkMode.ECH
+                    ? new EchOkHttpClient(echTransport, settings.echDohUrls, STEP_TIMEOUT_MS, true)
+                    : clientProvider.getClient(settings).newBuilder()
+                            .callTimeout(STEP_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+                            .build();
             List<CompletableFuture<Map<String, Object>>> tasks = new ArrayList<>();
             switch (settings.mode) {
-                case DOH -> {
-                    tasks.add(async(() -> checkDohResolve(settings, "api.bgm.tv")));
-                    tasks.add(async(() -> checkDohResolve(settings, "next.bgm.tv")));
-                    tasks.add(async(() -> checkHttp(client, "api:v0", "api.bgm.tv /v0 接口",
+                case ECH -> {
+                    tasks.add(async(() -> checkEchConfig(settings)));
+                    tasks.add(async(() -> checkHttp(client, "ech:api", "ECH 握手 + v0 接口",
                             BangumiApiServiceBases.API + "/v0/subjects/2", settings)));
-                    tasks.add(async(() -> checkHttp(client, "api:p1", "next.bgm.tv /p1 接口",
+                    tasks.add(async(() -> checkHttp(client, "ech:p1", "ECH 握手 + p1 接口",
                             BangumiApiServiceBases.P1 + "/p1/subjects?type=2&limit=1", settings)));
-                    tasks.add(async(() -> checkImageDirect(client, settings)));
+                    tasks.add(async(() -> checkImageDirect(client, settings, "ech:image", "图片 CDN（经 ECH）")));
                     tasks.add(async(() -> checkImageProxy(settings)));
                 }
                 case PROXY -> {
-                    tasks.add(async(() -> checkHttp(client, "api:v0", "经代理访问 api.bgm.tv /v0",
+                    tasks.add(async(() -> checkHttp(client, "proxy:api", "经代理访问 api.bgm.tv /v0",
                             BangumiApiServiceBases.API + "/v0/subjects/2", settings)));
-                    tasks.add(async(() -> checkHttp(client, "api:p1", "经代理访问 next.bgm.tv /p1",
+                    tasks.add(async(() -> checkHttp(client, "proxy:p1", "经代理访问 next.bgm.tv /p1",
                             BangumiApiServiceBases.P1 + "/p1/subjects?type=2&limit=1", settings)));
-                    tasks.add(async(() -> checkImageDirect(client, settings)));
+                    tasks.add(async(() -> checkImageDirect(client, settings, "image:cdn", "图片 CDN 可达")));
                     tasks.add(async(() -> checkImageProxy(settings)));
                 }
                 case MIRROR -> {
@@ -139,27 +138,25 @@ public class BangumiNetworkDiagnosticsService {
         }
     }
 
-    /** 给用户看的结论性建议。 */
     private String buildSummary(BangumiNetworkSettings settings, List<Map<String, Object>> checks, boolean allOk) {
         if (allOk) {
             return switch (settings.mode) {
-                case DOH -> "DoH 方案可用：域名解析与接口访问均正常，可以保存使用。";
+                case ECH -> "ECH 方案可用：ECH 配置获取成功，服务端已接受加密握手，接口与图片链路正常。";
                 case PROXY -> "代理方案可用：经代理的接口与图片链路均正常，可以保存使用。";
                 case MIRROR -> "镜像方案可用：镜像接口与图片均正常，可以保存使用。";
             };
         }
-        boolean dnsOk = checks.stream()
-                .filter(c -> String.valueOf(c.get("key")).startsWith("doh:"))
-                .anyMatch(c -> Boolean.TRUE.equals(c.get("ok")));
-        boolean apiOk = checks.stream()
-                .filter(c -> String.valueOf(c.get("key")).contains(":v0") || String.valueOf(c.get("key")).contains(":p1"))
-                .anyMatch(c -> Boolean.TRUE.equals(c.get("ok")));
-        if (settings.mode == BangumiNetworkMode.DOH && dnsOk && !apiOk) {
-            return "DoH 能解析域名，但接口访问仍失败：多半是该域被 SNI/IP 层阻断，"
-                    + "DoH 无法解决这类封锁，建议改用代理方案。";
+        if (settings.mode == BangumiNetworkMode.ECH) {
+            boolean configOk = checks.stream()
+                    .filter(c -> "ech:config".equals(c.get("key")))
+                    .anyMatch(c -> Boolean.TRUE.equals(c.get("ok")));
+            if (!configOk) {
+                return "无法获取 ECH 配置：请检查 ECH 配置解析（DoH）端点是否可达；它只负责取 ECHConfigList，不是 ECH 本身。";
+            }
+            return "ECH 配置已获取，但加密握手或接口访问失败：当前网络可能阻断了 Cloudflare 边缘或 ECH；请改用 HTTP/SOCKS 代理方案。";
         }
         if (settings.mode == BangumiNetworkMode.MIRROR) {
-            return "镜像方案存在失败项：请确认镜像地址正确，且该镜像提供图片服务；否则建议改用 DoH 或代理方案。";
+            return "镜像方案存在失败项：请确认镜像地址正确，且该镜像提供图片服务；否则建议改用 ECH 或代理方案。";
         }
         if (settings.mode == BangumiNetworkMode.PROXY) {
             return "代理方案存在失败项：请确认代理地址/端口/认证正确，且代理本身能访问 Bangumi。";
@@ -169,50 +166,22 @@ public class BangumiNetworkDiagnosticsService {
 
     // ==================== 各项检查 ====================
 
-    /** DoH 解析单个域名（直接用 DoH 解析器，能看到具体 IP 与耗时）。 */
-    private Map<String, Object> checkDohResolve(BangumiNetworkSettings settings, String host) {
+    /** 获取 ECH 配置并展示 ECHConfigList 大小与边缘 IP。 */
+    private Map<String, Object> checkEchConfig(BangumiNetworkSettings settings) {
         long start = System.currentTimeMillis();
-        if (settings.dohUrls.isEmpty()) {
-            return fail("doh:" + host, "DoH 解析 " + host, "未配置 DoH 端点", 0L);
-        }
         try {
-            JsonDohDns dns = new JsonDohDns(settings.dohUrls, settings.dohBootstrapIps);
-            List<InetAddress> addresses = dns.lookup(host);
+            BangumiEchConfigResolver.Bundle bundle = echTransport.resolveConfig(settings.echDohUrls);
             long elapsed = System.currentTimeMillis() - start;
-            if (addresses == null || addresses.isEmpty()) {
-                return fail("doh:" + host, "DoH 解析 " + host, "无解析结果", elapsed);
-            }
-            StringBuilder detail = new StringBuilder();
-            boolean anyCloudflare = false;
-            boolean anyIpv4 = false;
-            for (int i = 0; i < addresses.size(); i++) {
-                String ip = addresses.get(i).getHostAddress();
-                if (i > 0) {
-                    detail.append(", ");
-                }
-                detail.append(ip);
-                if (ip.indexOf(':') < 0) {
-                    anyIpv4 = true;
-                    if (JsonDohDns.isCloudflareIpv4(ip)) {
-                        anyCloudflare = true;
-                    }
-                }
-            }
-
-            Map<String, Object> item = ok("doh:" + host, "DoH 解析 " + host, detail.toString(), elapsed);
-            item.put("resolvedIps", detail.toString());
-
-            // 可信度提示：Bangumi 当前托管在 Cloudflare。解析结果全部落在 CF 网段之外，
-            // 说明该端点返回的很可能是被污染的地址（不阻断请求，只提示换端点）。
-            if (anyIpv4 && !anyCloudflare) {
-                item.put("suspicious", true);
-                item.put("hint", "返回的 IP 不在 Bangumi 当前所属的 Cloudflare 网段内，"
-                        + "该 DoH 端点的解析结果疑似被污染，建议改用 doh.pub 或 1.12.12.12");
-            }
+            String detail = "ECHConfigList " + bundle.echConfigList().length + " 字节"
+                    + (bundle.ipv4Hints().isEmpty() ? "" : " · 边缘 IP " + String.join(", ", bundle.ipv4Hints()));
+            Map<String, Object> item = ok("ech:config", "获取 ECH 配置（cloudflare-ech.com HTTPS 记录）", detail, elapsed);
+            item.put("dohEndpoint", bundle.dohEndpoint());
+            item.put("configBytes", bundle.echConfigList().length);
+            item.put("ipv4Hints", bundle.ipv4Hints());
             return item;
         } catch (Exception e) {
-            return fail("doh:" + host, "DoH 解析 " + host, e.getMessage(),
-                    System.currentTimeMillis() - start);
+            return fail("ech:config", "获取 ECH 配置（cloudflare-ech.com HTTPS 记录）",
+                    e.getMessage(), System.currentTimeMillis() - start);
         }
     }
 
@@ -229,9 +198,15 @@ public class BangumiNetworkDiagnosticsService {
         try (Response response = client.newCall(request).execute()) {
             long elapsed = System.currentTimeMillis() - start;
             int code = response.code();
+            String echStatus = response.header("X-AniLink-ECH");
             Map<String, Object> item;
             if (code >= 200 && code < 300) {
-                item = ok(key, label, "HTTP " + code, elapsed);
+                if (key.startsWith("ech:") && !BangumiEchTransport.ECH_ACCEPTED.equals(echStatus)) {
+                    item = fail(key, label, "HTTP " + code + "，但 ECH 状态为 " + echStatus, elapsed);
+                    item.put("hint", "服务端未接受 ECH；请检查 ECH 配置是否过期，或确认网络没有劫持 ECH 握手。");
+                } else {
+                    item = ok(key, label, (echStatus != null ? "ECH " + echStatus + " · " : "") + "HTTP " + code, elapsed);
+                }
             } else {
                 item = fail(key, label, "HTTP " + code, elapsed);
                 if (code == 407) {
@@ -241,6 +216,9 @@ public class BangumiNetworkDiagnosticsService {
                 }
             }
             item.put("httpStatus", code);
+            if (echStatus != null) {
+                item.put("echStatus", echStatus);
+            }
             item.put("url", url);
             return item;
         } catch (IOException e) {
@@ -252,8 +230,9 @@ public class BangumiNetworkDiagnosticsService {
         }
     }
 
-    /** 直连图片 CDN 检查（浏览器直连 / 服务端回源的共同前提）。 */
-    private Map<String, Object> checkImageDirect(OkHttpClient client, BangumiNetworkSettings settings) {
+    /** 图片 CDN 检查（浏览器直连 / 服务端回源的共同前提）。 */
+    private Map<String, Object> checkImageDirect(OkHttpClient client, BangumiNetworkSettings settings,
+                                                 String key, String label) {
         String base = imageUrlService.resolveImageBaseUrl(settings);
         String url = (base == null ? "https://lain.bgm.tv" : base) + PROBE_IMAGE_PATH;
         long start = System.currentTimeMillis();
@@ -267,16 +246,21 @@ public class BangumiNetworkDiagnosticsService {
             long elapsed = System.currentTimeMillis() - start;
             int code = response.code();
             String contentType = response.header("Content-Type");
+            String echStatus = response.header("X-AniLink-ECH");
             boolean imageOk = (code >= 200 && code < 300) && contentType != null
-                    && contentType.toLowerCase().startsWith("image/");
-            Map<String, Object> item = imageOk
-                    ? ok("image:cdn", "图片 CDN 可达", "HTTP " + code + " · " + contentType, elapsed)
-                    : fail("image:cdn", "图片 CDN 可达", "HTTP " + code + " · " + contentType, elapsed);
+                    && contentType.toLowerCase().startsWith("image/")
+                    && (!key.startsWith("ech:") || BangumiEchTransport.ECH_ACCEPTED.equals(echStatus));
+            String detail = (echStatus != null ? "ECH " + echStatus + " · " : "")
+                    + "HTTP " + code + " · " + contentType;
+            Map<String, Object> item = imageOk ? ok(key, label, detail, elapsed) : fail(key, label, detail, elapsed);
             item.put("httpStatus", code);
+            if (echStatus != null) {
+                item.put("echStatus", echStatus);
+            }
             item.put("url", url);
             return item;
         } catch (IOException e) {
-            Map<String, Object> item = fail("image:cdn", "图片 CDN 可达", describeNetworkError(e),
+            Map<String, Object> item = fail(key, label, describeNetworkError(e),
                     System.currentTimeMillis() - start);
             item.put("url", url);
             putHintForError(item, e, settings);
@@ -284,30 +268,24 @@ public class BangumiNetworkDiagnosticsService {
         }
     }
 
-    /** 服务端图片代理链路检查：确认代理端点能回源并落盘（用本地回路而非外部网络）。 */
+    /** 服务端图片代理缓存检查：确认缓存目录可写。 */
     private Map<String, Object> checkImageProxy(BangumiNetworkSettings settings) {
         long start = System.currentTimeMillis();
         if (!settings.imageServing.isServerCache()) {
-            Map<String, Object> item = ok("image:proxy", "服务端图片代理",
-                    "当前图片下发方式为客户端直连，跳过", System.currentTimeMillis() - start);
+            Map<String, Object> item = ok("image:proxy", "服务端图片代理缓存",
+                    "当前方案由客户端直连图片，跳过", System.currentTimeMillis() - start);
             item.put("skipped", true);
             return item;
         }
-        // 该检查的实际回源在上面 image:cdn 已覆盖；这里确认配置齐备且有可写缓存目录
-        try {
-            String base = imageUrlService.resolveImageBaseUrl(settings);
-            if (!StringUtils.hasText(base)) {
-                return fail("image:proxy", "服务端图片代理", "无法解析图片 CDN 基址",
-                        System.currentTimeMillis() - start);
-            }
-            Map<String, Object> item = ok("image:proxy", "服务端图片代理链路",
-                    "代理路径 /api/images/bgm 可用", System.currentTimeMillis() - start);
-            item.put("detail", "浏览器将请求 " + BangumiImageUrlService.PROXY_PATH + "?u=<图片地址>");
-            return item;
-        } catch (Exception e) {
-            return fail("image:proxy", "服务端图片代理", e.getMessage(),
+        if (!imageCacheService.isCacheDirectoryWritable()) {
+            return fail("image:proxy", "服务端图片代理缓存", "缓存目录不可写，请检查 NAS 挂载与目录权限",
                     System.currentTimeMillis() - start);
         }
+        Map<String, Object> item = ok("image:proxy", "服务端图片代理缓存",
+                "代理路径 " + BangumiImageUrlService.PROXY_PATH + " 可用，缓存目录可写",
+                System.currentTimeMillis() - start);
+        item.put("detail", "浏览器将请求 " + BangumiImageUrlService.PROXY_PATH + "?u=<图片地址>，回源后落盘到 NAS 缓存目录");
+        return item;
     }
 
     /** 镜像图片基址检查：直接判死"只服务 API、不服务图片"的镜像。 */
@@ -335,7 +313,7 @@ public class BangumiNetworkDiagnosticsService {
                     ? ok("mirror:image", "镜像图片 CDN", "HTTP " + code + " · " + contentType, elapsed)
                     : fail("mirror:image", "镜像图片 CDN", "HTTP " + code + " · " + contentType, elapsed);
             if (!imageOk) {
-                item.put("hint", "该镜像可能不提供图片服务；可改用 DoH/代理方案（图片走服务端代理），"
+                item.put("hint", "该镜像可能不提供图片服务；可改用 ECH/代理方案（图片走服务端代理），"
                         + "或填写正确的镜像图片 CDN 基址。");
             }
             item.put("url", url);
@@ -346,7 +324,7 @@ public class BangumiNetworkDiagnosticsService {
                     System.currentTimeMillis() - start);
             item.put("url", url);
             item.put("imageBaseUrl", base);
-            item.put("hint", "该镜像可能不提供图片服务；可改用 DoH/代理方案，或填写镜像图片 CDN 基址。");
+            item.put("hint", "该镜像可能不提供图片服务；可改用 ECH/代理方案，或填写镜像图片 CDN 基址。");
             return item;
         }
     }
@@ -398,16 +376,24 @@ public class BangumiNetworkDiagnosticsService {
     private void putHintForError(Map<String, Object> item, IOException e, BangumiNetworkSettings settings) {
         String message = e.getMessage() == null ? "" : e.getMessage().toLowerCase();
         String hint;
-        if (message.contains("ssl") || message.contains("handshake") || message.contains("certificate")) {
-            hint = settings.mode == BangumiNetworkMode.DOH
-                    ? "DNS 已解析但 TLS 握手失败：该域可能被 SNI 阻断，建议改用代理方案。"
-                    : "TLS 握手失败：请确认代理支持 HTTPS 隧道（CONNECT）。";
+        if (settings.mode == BangumiNetworkMode.ECH) {
+            if (message.contains("未找到 ech 助手")) {
+                hint = "请先构建 ech-helper（cargo build --release）或使用自带助手的 Docker 镜像。";
+            } else if (message.contains("ech") || message.contains("handshake") || message.contains("certificate")) {
+                hint = "ECH 握手失败：请检查 ECH 配置解析端点；若当前网络阻断 Cloudflare 边缘，请改用代理方案。";
+            } else if (message.contains("timeout") || message.contains("超时")) {
+                hint = "连接超时：当前网络可能无法直达 Cloudflare 边缘，请改用代理方案。";
+            } else {
+                hint = "请检查 ECH 配置解析端点与本机到 Cloudflare 边缘的连通性。";
+            }
+        } else if (message.contains("ssl") || message.contains("handshake") || message.contains("certificate")) {
+            hint = "TLS 握手失败：请确认代理支持 HTTPS 隧道（CONNECT）。";
         } else if (message.contains("timeout") || message.contains("timed out")) {
             hint = settings.mode == BangumiNetworkMode.PROXY
                     ? "连接超时：请确认代理地址/端口可达，且代理本身能访问 Bangumi。"
-                    : "连接超时：目标不可达，可尝试更换 DoH 端点或改用代理方案。";
+                    : "连接超时：目标不可达，请检查镜像地址。";
         } else if (message.contains("unknownhost") || message.contains("unable to resolve")) {
-            hint = "域名解析失败：请检查 DoH 端点是否可用，或改用代理方案。";
+            hint = "域名解析失败：请检查代理或镜像地址。";
         } else {
             hint = settings.mode == BangumiNetworkMode.MIRROR
                     ? "请确认镜像地址可访问。"
@@ -416,9 +402,6 @@ public class BangumiNetworkDiagnosticsService {
         item.put("hint", hint);
     }
 
-    /**
-     * 官方基址常量，避免与 {@code BangumiApiService} 的私有常量重复字面量。
-     */
     private static final class BangumiApiServiceBases {
         private static final String API = "https://api.bgm.tv";
         private static final String P1 = "https://next.bgm.tv";

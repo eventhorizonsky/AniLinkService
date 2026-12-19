@@ -9,7 +9,7 @@ export const sendTestEmail = (data) => axios.post(`${API_BASE}/site/test-email`,
 
 export const saveSiteConfig = (data) => axios.put(`${API_BASE}/site/config`, data).then((r) => r.data)
 
-// ============ Bangumi 网络方案（三选一：DoH / 代理 / 镜像） ============
+// ============ Bangumi 网络方案（三选一：ECH / 代理 / 镜像） ============
 
 /** 连通性测试：传入表单值即可测试（无需先保存），未传字段沿用已保存配置。 */
 export const testBangumiNetwork = (data) =>

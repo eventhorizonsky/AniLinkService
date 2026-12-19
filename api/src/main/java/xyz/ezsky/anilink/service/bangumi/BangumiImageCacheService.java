@@ -93,6 +93,8 @@ public class BangumiImageCacheService {
     /** 运行期累计命中/未命中，供统计接口展示（重启归零，不落库）。 */
     private final AtomicLong memoryHits = new AtomicLong();
     private final AtomicLong memoryMisses = new AtomicLong();
+    /** 正在后台刷新的地址，避免同一过期图片被并发请求重复回源。 */
+    private final Set<String> refreshing = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     // ==================== 读取 ====================
 
@@ -121,7 +123,9 @@ public class BangumiImageCacheService {
             // 已过期：先出磁盘，后台刷新（stale-while-revalidate）
             memoryHits.incrementAndGet();
             touchAsync(url);
-            refreshAsync(url);
+            if (!isNegativeCached(url)) {
+                refreshAsync(url);
+            }
             return Optional.of(file);
         } catch (IOException e) {
             log.debug("读取图片缓存时间戳失败：{}", file);
@@ -199,17 +203,21 @@ public class BangumiImageCacheService {
 
             Path target = pathOf(url);
             Files.createDirectories(target.getParent());
-            Path temp = target.resolveSibling(target.getFileName() + ".tmp");
-            try (InputStream in = body.byteStream()) {
-                Files.copy(in, temp, StandardCopyOption.REPLACE_EXISTING);
-            }
-            long size = Files.size(temp);
-            if (size > maxBytes) {
+            Path temp = Files.createTempFile(target.getParent(), target.getFileName().toString(), ".tmp");
+            long size;
+            try {
+                try (InputStream in = body.byteStream()) {
+                    Files.copy(in, temp, StandardCopyOption.REPLACE_EXISTING);
+                }
+                size = Files.size(temp);
+                if (size > maxBytes) {
+                    log.warn("图片实际体积超过缓存上限，跳过落盘：{}", url);
+                    return Optional.empty();
+                }
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+            } finally {
                 Files.deleteIfExists(temp);
-                log.warn("图片实际体积超过缓存上限，跳过落盘：{}", url);
-                return Optional.empty();
             }
-            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
 
             recordSuccess(url, target, contentType != null ? contentType : contentTypeOf(url, target), size);
             enforceCapacity();
@@ -224,11 +232,16 @@ public class BangumiImageCacheService {
 
     /** 后台异步刷新（用于 stale-while-revalidate）。 */
     private void refreshAsync(String url) {
+        if (!refreshing.add(url)) {
+            return;
+        }
         refreshExecutor.execute(() -> {
             try {
                 fetchAndStore(url);
             } catch (Exception e) {
                 log.debug("后台刷新图片失败：{}（{}）", url, e.getMessage());
+            } finally {
+                refreshing.remove(url);
             }
         });
     }
@@ -511,6 +524,20 @@ public class BangumiImageCacheService {
     /** 缓存根目录。 */
     public Path getCacheRoot() {
         return Paths.get(cacheDir).toAbsolutePath().normalize();
+    }
+
+    /** 诊断用：确认缓存目录（默认位于 NAS 挂载卷内）可创建且可写。 */
+    public boolean isCacheDirectoryWritable() {
+        try {
+            Path dir = getCacheRoot();
+            Files.createDirectories(dir);
+            Path probe = Files.createTempFile(dir, ".anilink-write-test-", ".tmp");
+            Files.deleteIfExists(probe);
+            return true;
+        } catch (Exception e) {
+            log.warn("Bangumi 图片缓存目录不可写：{}（{}）", getCacheRoot(), e.getMessage());
+            return false;
+        }
     }
 
     /** 计算某 URL 对应的缓存文件路径（分片目录）。 */
