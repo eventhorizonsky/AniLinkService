@@ -26,6 +26,7 @@ const roleLabel = computed(() => {
   const roles = userInfo.value?.roleCodeList || []
   if (roles.includes('super-admin')) return '超级管理员'
   if (roles.includes('admin')) return '管理员'
+  if (roles.includes('advanced-user')) return '高级用户'
   return '普通用户'
 })
 

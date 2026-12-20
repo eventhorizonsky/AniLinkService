@@ -46,6 +46,11 @@ public interface AnimeFollowRepository extends JpaRepository<AnimeFollow, Long> 
      * 根据番剧ID查询所有追番记录
      */
     List<AnimeFollow> findByAnimeId(Long animeId);
+
+    /**
+     * 根据状态查询全部追番（自动补全调度使用）。
+     */
+    List<AnimeFollow> findByStatusIn(List<String> statuses);
     
     /**
      * 根据用户ID查询指定多个状态的追番（按更新时间倒序）

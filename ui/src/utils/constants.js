@@ -38,8 +38,9 @@ export const WEEKDAY_LABELS = {
 // 角色优先级：数字越大权限越高，供“满足某角色即可”的鉴权判断使用。
 export const ROLE_LEVEL = {
   user: 1,
-  admin: 2,
-  'super-admin': 3,
+  'advanced-user': 2,
+  admin: 3,
+  'super-admin': 4,
 }
 
 /**
@@ -50,7 +51,7 @@ export const isSuperAdmin = (userInfo) =>
   Array.isArray(userInfo?.roleCodeList) && userInfo.roleCodeList.includes('super-admin')
 
 /**
- * 判断用户角色是否满足 requiredRole（支持 user/admin/super-admin 的等级比较，
+ * 判断用户角色是否满足 requiredRole（支持 user/advanced-user/admin/super-admin 的等级比较，
  * 也兼容“直接包含角色码”的情况）。与 router 守卫、MainLayout 中的逻辑保持一致。
  */
 export const hasRoleLevel = (userInfo, requiredRoleRaw) => {

@@ -1,0 +1,200 @@
+databaseChangeLog:
+  - changeSet:
+      id: v25-create-auto-fill-target
+      author: anilink
+      changes:
+        - createTable:
+            tableName: auto_fill_target
+            columns:
+              - column:
+                  name: id
+                  type: BIGINT
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: follow_id
+                  type: BIGINT
+                  constraints:
+                    nullable: false
+              - column:
+                  name: user_id
+                  type: BIGINT
+                  constraints:
+                    nullable: false
+              - column:
+                  name: anime_id
+                  type: BIGINT
+              - column:
+                  name: bangumi_subject_id
+                  type: BIGINT
+              - column:
+                  name: anime_title
+                  type: VARCHAR(500)
+              - column:
+                  name: image_url
+                  type: VARCHAR(1000)
+              - column:
+                  name: library_id
+                  type: BIGINT
+              - column:
+                  name: status
+                  type: VARCHAR(32)
+                  defaultValue: ACTIVE
+                  constraints:
+                    nullable: false
+              - column:
+                  name: total_episodes
+                  type: INT
+              - column:
+                  name: covered_episodes
+                  type: INT
+              - column:
+                  name: last_error
+                  type: TEXT
+              - column:
+                  name: last_checked_at
+                  type: TIMESTAMP
+              - column:
+                  name: next_check_at
+                  type: TIMESTAMP
+              - column:
+                  name: created_at
+                  type: TIMESTAMP
+                  defaultValueComputed: CURRENT_TIMESTAMP
+                  constraints:
+                    nullable: false
+              - column:
+                  name: updated_at
+                  type: TIMESTAMP
+                  defaultValueComputed: CURRENT_TIMESTAMP
+                  constraints:
+                    nullable: false
+        - addUniqueConstraint:
+            tableName: auto_fill_target
+            columnNames: follow_id
+            constraintName: uk_auto_fill_target_follow
+        - createIndex:
+            tableName: auto_fill_target
+            indexName: idx_auto_fill_target_user
+            columns:
+              - column:
+                  name: user_id
+        - createIndex:
+            tableName: auto_fill_target
+            indexName: idx_auto_fill_target_status
+            columns:
+              - column:
+                  name: status
+        - createIndex:
+            tableName: auto_fill_target
+            indexName: idx_auto_fill_target_next_check
+            columns:
+              - column:
+                  name: next_check_at
+
+  - changeSet:
+      id: v25-create-auto-fill-attempt
+      author: anilink
+      changes:
+        - createTable:
+            tableName: auto_fill_attempt
+            columns:
+              - column:
+                  name: id
+                  type: BIGINT
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: target_id
+                  type: BIGINT
+                  constraints:
+                    nullable: false
+              - column:
+                  name: infohash
+                  type: VARCHAR(64)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: title
+                  type: VARCHAR(600)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: magnet
+                  type: TEXT
+                  constraints:
+                    nullable: false
+              - column:
+                  name: page_url
+                  type: VARCHAR(1200)
+              - column:
+                  name: file_size
+                  type: VARCHAR(120)
+              - column:
+                  name: publish_date
+                  type: VARCHAR(64)
+              - column:
+                  name: subgroup_name
+                  type: VARCHAR(255)
+              - column:
+                  name: library_id
+                  type: BIGINT
+              - column:
+                  name: download_task_id
+                  type: BIGINT
+              - column:
+                  name: status
+                  type: VARCHAR(32)
+                  defaultValue: PENDING
+                  constraints:
+                    nullable: false
+              - column:
+                  name: planned_episodes
+                  type: TEXT
+              - column:
+                  name: score
+                  type: INT
+              - column:
+                  name: error_message
+                  type: TEXT
+              - column:
+                  name: created_at
+                  type: TIMESTAMP
+                  defaultValueComputed: CURRENT_TIMESTAMP
+                  constraints:
+                    nullable: false
+              - column:
+                  name: updated_at
+                  type: TIMESTAMP
+                  defaultValueComputed: CURRENT_TIMESTAMP
+                  constraints:
+                    nullable: false
+              - column:
+                  name: finished_at
+                  type: TIMESTAMP
+        - addUniqueConstraint:
+            tableName: auto_fill_attempt
+            columnNames: target_id, infohash
+            constraintName: uk_auto_fill_attempt_target_hash
+        - createIndex:
+            tableName: auto_fill_attempt
+            indexName: idx_auto_fill_attempt_target
+            columns:
+              - column:
+                  name: target_id
+        - createIndex:
+            tableName: auto_fill_attempt
+            indexName: idx_auto_fill_attempt_status
+            columns:
+              - column:
+                  name: status
+        - createIndex:
+            tableName: auto_fill_attempt
+            indexName: idx_auto_fill_attempt_task
+            columns:
+              - column:
+                  name: download_task_id

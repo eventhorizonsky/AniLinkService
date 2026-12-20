@@ -1046,7 +1046,7 @@ onBeforeUnmount(() => {
                 item-value="roleCode"
                 variant="outlined"
                 color="primary"
-                hint="该角色及 super-admin 用户可访问 API v1"
+                hint="该角色及以上层级的用户可访问 API v1（普通用户 < 高级用户 < 管理员 < 超级管理员）"
                 persistent-hint
                 :disabled="!form.remoteAccessTokenRequired"
               />

@@ -48,6 +48,9 @@ public class AnimeFollowService {
 
     @Autowired
     private xyz.ezsky.anilink.service.bangumi.BangumiImageUrlService bangumiImageUrlService;
+
+    @Autowired
+    private AutoFillService autoFillService;
     
     /**
      * 添加追番
@@ -77,6 +80,7 @@ public class AnimeFollowService {
 
         AnimeFollow saved = animeFollowRepository.save(follow);
         log.info("User {} followed anime {}", userId, dto.getAnimeId());
+        autoFillService.onFollowChanged(userId, dto.getAnimeId());
         // 异步同步到 Bangumi
         bangumiSyncService.syncFollowStatusToBangumi(userId, dto.getAnimeId(),
                 dto.getStatus() != null ? dto.getStatus() : "wish");
@@ -94,6 +98,7 @@ public class AnimeFollowService {
             Long bangumiSubjectId = follow.get().getBangumiSubjectId();
             animeFollowRepository.delete(follow.get());
             log.info("User {} unfollowed anime {}", userId, animeId);
+            autoFillService.onFollowChanged(userId, animeId);
             // 异步同步到 Bangumi：官方接口无删除收藏操作，降级为标记"抛弃"
             bangumiSyncService.syncUnfollowToBangumi(userId, animeId, bangumiSubjectId);
             return true;
@@ -208,6 +213,7 @@ public class AnimeFollowService {
             entity.setStatus(status);
             entity.setUpdatedAt(LocalDateTime.now());
             AnimeFollow saved = animeFollowRepository.save(entity);
+            autoFillService.onFollowChanged(userId, animeId);
             // 异步同步到 Bangumi
             bangumiSyncService.syncFollowStatusToBangumi(userId, animeId, status);
             return convertToVO(saved);
@@ -310,7 +316,9 @@ public class AnimeFollowService {
         // 双向关联：把追番上的 Bangumi subjectId 回写到本地番剧记录，便于后续同步匹配
         animeService.attachBangumiSubjectId(animeId, follow.getBangumiSubjectId());
         follow.setUpdatedAt(LocalDateTime.now());
-        return convertToVO(animeFollowRepository.save(follow));
+        AnimeFollow saved = animeFollowRepository.save(follow);
+        autoFillService.onFollowChanged(userId, animeId);
+        return convertToVO(saved);
     }
 
     /**

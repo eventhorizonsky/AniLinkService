@@ -5,6 +5,8 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.List;
+
 /**
  * 获取站点配置响应VO
  */
@@ -148,6 +150,38 @@ public class SiteConfigVO {
 
     @Schema(description = "是否生成播放进度缩略图", example = "false")
     private Boolean thumbnailPlaybackEnabled;
+
+    // ===== 自动补全追番 =====
+
+    @Schema(description = "是否启用自动补全追番", example = "false")
+    private Boolean autoFillEnabled;
+
+    @Schema(description = "自动补全追番所需的最低角色层级", example = "advanced-user")
+    private String autoFillMinRole;
+
+    @Schema(description = "自动补全使用的媒体库 ID，留空时使用第一个媒体库")
+    private Long autoFillLibraryId;
+
+    @Schema(description = "自动补全最低分辨率", example = "1080")
+    private Integer autoFillMinResolution;
+
+    @Schema(description = "可接受的字幕语言列表", example = "[\"zh-Hans\",\"zh-Hant\"]")
+    private List<String> autoFillSubtitleLanguages;
+
+    @Schema(description = "可接受的字幕模式列表", example = "[\"embedded\",\"external\",\"unknown\"]")
+    private List<String> autoFillSubtitleModes;
+
+    @Schema(description = "优先字幕组列表")
+    private List<String> autoFillPreferredSubgroups;
+
+    @Schema(description = "排除字幕组列表")
+    private List<String> autoFillExcludedSubgroups;
+
+    @Schema(description = "是否允许跨季合集", example = "false")
+    private Boolean autoFillAllowMultiSeasonPack;
+
+    @Schema(description = "自动补全检查间隔（分钟）", example = "30")
+    private Integer autoFillCheckIntervalMinutes;
 
     public String getDandanBaseUrl() {
         return dandanBaseUrl;

@@ -28,6 +28,7 @@ const AnimeLibrary = defineAsyncComponent(() => import('./admin/media/AnimeLibra
 const SubtitleLibrary = defineAsyncComponent(() => import('./admin/media/SubtitleLibrary.vue'))
 const QueueProgress = defineAsyncComponent(() => import('./admin/media/QueueProgress.vue'))
 const ResourceDownloadCenter = defineAsyncComponent(() => import('./admin/download/DownloadCenter.vue'))
+const AutoFillSettings = defineAsyncComponent(() => import('./admin/download/AutoFillSettings.vue'))
 const UserManagement = defineAsyncComponent(() => import('./admin/UserManagement.vue'))
 const McpAccess = defineAsyncComponent(() => import('./admin/McpAccess.vue'))
 const AdminDanmaku = defineAsyncComponent(() => import('./admin/AdminDanmaku.vue'))
@@ -36,7 +37,8 @@ const mainMenuItems = [
   { id: 'system', title: '系统信息', icon: 'mdi-information', component: SystemInfo },
   { id: 'users', title: '用户管理', icon: 'mdi-account-cog', component: UserManagement },
   { id: 'danmaku', title: '弹幕管理', icon: 'mdi-comment-text-multiple', component: AdminDanmaku },
-  { id: 'download-center', title: '下载中心', icon: 'mdi-download-network', component: ResourceDownloadCenter }
+  { id: 'download-center', title: '下载中心', icon: 'mdi-download-network', component: ResourceDownloadCenter },
+  { id: 'auto-fill', title: '自动补全', icon: 'mdi-auto-fix', component: AutoFillSettings }
 ]
 
 const systemSettingsMenuItems = [
@@ -60,6 +62,13 @@ const componentMap = Object.fromEntries(
 )
 
 const isSuperAdmin = computed(() => checkSuperAdmin(userInfo.value))
+const currentRoleLabel = computed(() => {
+  const roles = userInfo.value?.roleCodeList || []
+  if (roles.includes('super-admin')) return '超级管理员'
+  if (roles.includes('admin')) return '管理员'
+  if (roles.includes('advanced-user')) return '高级用户'
+  return '普通用户'
+})
 
 const visibleSystemSettingsItems = computed(() =>
   systemSettingsMenuItems.filter((item) => item.id !== 'mcp' || isSuperAdmin.value)
@@ -126,7 +135,7 @@ watch([isSuperAdmin, () => selectedItem.value], () => {
         >
           <template v-if="userInfo?.roleCodeList && userInfo.roleCodeList.length > 0" v-slot:append>
             <v-chip size="x-small" color="primary">
-              {{ userInfo.roleCodeList[0] }}
+              {{ currentRoleLabel }}
             </v-chip>
           </template>
         </v-list-item>
@@ -221,4 +230,3 @@ watch([isSuperAdmin, () => selectedItem.value], () => {
     </v-main>
   </v-app>
 </template>
-

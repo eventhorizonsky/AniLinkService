@@ -9,8 +9,15 @@ import xyz.ezsky.anilink.model.entity.SiteConfig;
 import xyz.ezsky.anilink.model.entity.User;
 import xyz.ezsky.anilink.repository.SiteConfigRepository;
 import xyz.ezsky.anilink.repository.UserRepository;
+import xyz.ezsky.anilink.service.autofill.AutoFillPreferences;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * 站点配置服务
@@ -92,6 +99,16 @@ public class SiteConfigService {
     private static final String MAIL_SEND_DAILY_LIMIT_PER_EMAIL = "mail_send_daily_limit_per_email";
     private static final String REGISTER_DAILY_LIMIT_PER_IP = "register_daily_limit_per_ip";
     private static final String THUMBNAIL_PLAYBACK_ENABLED = "thumbnail_playback_enabled";
+    private static final String AUTO_FILL_ENABLED = "auto_fill_enabled";
+    private static final String AUTO_FILL_MIN_ROLE = "auto_fill_min_role";
+    private static final String AUTO_FILL_LIBRARY_ID = "auto_fill_library_id";
+    private static final String AUTO_FILL_MIN_RESOLUTION = "auto_fill_min_resolution";
+    private static final String AUTO_FILL_SUBTITLE_LANGUAGES = "auto_fill_subtitle_languages";
+    private static final String AUTO_FILL_SUBTITLE_MODES = "auto_fill_subtitle_modes";
+    private static final String AUTO_FILL_PREFERRED_SUBGROUPS = "auto_fill_preferred_subgroups";
+    private static final String AUTO_FILL_EXCLUDED_SUBGROUPS = "auto_fill_excluded_subgroups";
+    private static final String AUTO_FILL_ALLOW_MULTI_SEASON_PACK = "auto_fill_allow_multi_season_pack";
+    private static final String AUTO_FILL_CHECK_INTERVAL_MINUTES = "auto_fill_check_interval_minutes";
     private static final String SCHEDULED_TASK_ENABLED_PREFIX = "scheduled_task_enabled.";
     private static final String DEFAULT_DANDAN_BASE_URL = "https://api.dandanplay.net";
 
@@ -180,6 +197,17 @@ public class SiteConfigService {
         vo.setSmtpPasswordConfigured(smtpPassword != null && !smtpPassword.isBlank());
 
         vo.setThumbnailPlaybackEnabled(isThumbnailPlaybackEnabled());
+
+        vo.setAutoFillEnabled(isAutoFillEnabled());
+        vo.setAutoFillMinRole(getAutoFillMinRole());
+        vo.setAutoFillLibraryId(getAutoFillLibraryId());
+        vo.setAutoFillMinResolution(getAutoFillMinResolution());
+        vo.setAutoFillSubtitleLanguages(getAutoFillSubtitleLanguages());
+        vo.setAutoFillSubtitleModes(getAutoFillSubtitleModes());
+        vo.setAutoFillPreferredSubgroups(getAutoFillPreferredSubgroups());
+        vo.setAutoFillExcludedSubgroups(getAutoFillExcludedSubgroups());
+        vo.setAutoFillAllowMultiSeasonPack(isAutoFillAllowMultiSeasonPack());
+        vo.setAutoFillCheckIntervalMinutes(getAutoFillCheckIntervalMinutes());
         
         return vo;
     }
@@ -391,6 +419,72 @@ public class SiteConfigService {
         if (request.getThumbnailPlaybackEnabled() != null) {
             saveOrUpdateConfig(THUMBNAIL_PLAYBACK_ENABLED, String.valueOf(request.getThumbnailPlaybackEnabled()), "生成播放缩略图开关");
         }
+        if (request.getAutoFillEnabled() != null) {
+            saveOrUpdateConfig(AUTO_FILL_ENABLED, String.valueOf(request.getAutoFillEnabled()), "是否启用自动补全追番");
+        }
+        if (request.getAutoFillMinRole() != null) {
+            saveOrUpdateConfig(
+                AUTO_FILL_MIN_ROLE,
+                RoleLevels.normalizeRole(request.getAutoFillMinRole(), RoleLevels.ADVANCED_USER),
+                "自动补全追番所需的最低角色层级"
+            );
+        }
+        if (request.getAutoFillLibraryId() != null) {
+            saveOrUpdateConfig(
+                AUTO_FILL_LIBRARY_ID,
+                request.getAutoFillLibraryId() > 0 ? String.valueOf(request.getAutoFillLibraryId()) : "",
+                "自动补全追番使用的媒体库 ID"
+            );
+        }
+        if (request.getAutoFillMinResolution() != null) {
+            int resolution = request.getAutoFillMinResolution();
+            if (resolution != 480 && resolution != 720 && resolution != 1080 && resolution != 2160) {
+                throw new IllegalArgumentException("自动补全最低分辨率仅支持 480 / 720 / 1080 / 2160");
+            }
+            saveOrUpdateConfig(AUTO_FILL_MIN_RESOLUTION, String.valueOf(resolution), "自动补全追番最低分辨率");
+        }
+        if (request.getAutoFillSubtitleLanguages() != null) {
+            saveOrUpdateConfig(
+                AUTO_FILL_SUBTITLE_LANGUAGES,
+                joinLanguages(request.getAutoFillSubtitleLanguages()),
+                "自动补全追番可接受的字幕语言"
+            );
+        }
+        if (request.getAutoFillSubtitleModes() != null) {
+            saveOrUpdateConfig(
+                AUTO_FILL_SUBTITLE_MODES,
+                joinNormalized(request.getAutoFillSubtitleModes(), true),
+                "自动补全追番可接受的字幕模式"
+            );
+        }
+        if (request.getAutoFillPreferredSubgroups() != null) {
+            saveOrUpdateConfig(
+                AUTO_FILL_PREFERRED_SUBGROUPS,
+                joinNormalized(request.getAutoFillPreferredSubgroups(), false),
+                "自动补全追番优先字幕组"
+            );
+        }
+        if (request.getAutoFillExcludedSubgroups() != null) {
+            saveOrUpdateConfig(
+                AUTO_FILL_EXCLUDED_SUBGROUPS,
+                joinNormalized(request.getAutoFillExcludedSubgroups(), false),
+                "自动补全追番排除字幕组"
+            );
+        }
+        if (request.getAutoFillAllowMultiSeasonPack() != null) {
+            saveOrUpdateConfig(
+                AUTO_FILL_ALLOW_MULTI_SEASON_PACK,
+                String.valueOf(request.getAutoFillAllowMultiSeasonPack()),
+                "自动补全是否允许跨季合集"
+            );
+        }
+        if (request.getAutoFillCheckIntervalMinutes() != null) {
+            saveOrUpdateConfig(
+                AUTO_FILL_CHECK_INTERVAL_MINUTES,
+                String.valueOf(Math.max(1, request.getAutoFillCheckIntervalMinutes())),
+                "自动补全追番检查间隔（分钟）"
+            );
+        }
     }
 
     public boolean isRegisterEnabled() {
@@ -596,6 +690,126 @@ public class SiteConfigService {
 
     public boolean isThumbnailPlaybackEnabled() {
         return getBooleanConfig(THUMBNAIL_PLAYBACK_ENABLED, false);
+    }
+
+    public boolean isAutoFillEnabled() {
+        return getBooleanConfig(AUTO_FILL_ENABLED, false);
+    }
+
+    public String getAutoFillMinRole() {
+        return RoleLevels.normalizeRole(getConfigValue(AUTO_FILL_MIN_ROLE), RoleLevels.ADVANCED_USER);
+    }
+
+    public Long getAutoFillLibraryId() {
+        String value = getConfigValue(AUTO_FILL_LIBRARY_ID);
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(value.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    public int getAutoFillMinResolution() {
+        return getIntConfig(AUTO_FILL_MIN_RESOLUTION, 1080);
+    }
+
+    public List<String> getAutoFillSubtitleLanguages() {
+        return parseListConfig(AUTO_FILL_SUBTITLE_LANGUAGES, List.of("zh-Hans", "zh-Hant"));
+    }
+
+    public List<String> getAutoFillSubtitleModes() {
+        return parseListConfig(AUTO_FILL_SUBTITLE_MODES, List.of("embedded", "external", "unknown"));
+    }
+
+    public List<String> getAutoFillPreferredSubgroups() {
+        return parseListConfig(AUTO_FILL_PREFERRED_SUBGROUPS, List.of());
+    }
+
+    public List<String> getAutoFillExcludedSubgroups() {
+        return parseListConfig(AUTO_FILL_EXCLUDED_SUBGROUPS, List.of());
+    }
+
+    public boolean isAutoFillAllowMultiSeasonPack() {
+        return getBooleanConfig(AUTO_FILL_ALLOW_MULTI_SEASON_PACK, false);
+    }
+
+    public int getAutoFillCheckIntervalMinutes() {
+        return Math.max(1, getIntConfig(AUTO_FILL_CHECK_INTERVAL_MINUTES, 30));
+    }
+
+    public AutoFillPreferences getAutoFillPreferences() {
+        return new AutoFillPreferences(
+                isAutoFillEnabled(),
+                getAutoFillMinRole(),
+                getAutoFillLibraryId(),
+                getAutoFillMinResolution(),
+                new LinkedHashSet<>(getAutoFillSubtitleLanguages()),
+                new LinkedHashSet<>(getAutoFillSubtitleModes()),
+                getAutoFillPreferredSubgroups(),
+                getAutoFillExcludedSubgroups(),
+                isAutoFillAllowMultiSeasonPack(),
+                getAutoFillCheckIntervalMinutes()
+        );
+    }
+
+    private List<String> parseListConfig(String key, List<String> defaultValue) {
+        String raw = getConfigValue(key);
+        if (raw == null) {
+            return defaultValue;
+        }
+        if (raw.isBlank()) {
+            return List.of();
+        }
+        Set<String> values = new LinkedHashSet<>();
+        for (String item : raw.split("[,\\r\\n]+")) {
+            if (item != null && !item.isBlank()) {
+                values.add(item.trim());
+            }
+        }
+        return new ArrayList<>(values);
+    }
+
+    private String joinNormalized(List<String> values, boolean lowercase) {
+        if (values == null || values.isEmpty()) {
+            return "";
+        }
+        Set<String> normalized = new LinkedHashSet<>();
+        for (String value : values) {
+            if (value == null) {
+                continue;
+            }
+            String item = value.trim();
+            if (item.isEmpty()) {
+                continue;
+            }
+            if (lowercase) {
+                item = item.toLowerCase(Locale.ROOT);
+            }
+            normalized.add(item);
+        }
+        return String.join(",", normalized);
+    }
+
+    private String joinLanguages(List<String> values) {
+        if (values == null || values.isEmpty()) {
+            return "";
+        }
+        Set<String> normalized = new LinkedHashSet<>();
+        for (String value : values) {
+            if (value == null || value.isBlank()) {
+                continue;
+            }
+            String item = value.trim().toLowerCase(Locale.ROOT);
+            if (item.equals("zh-hans") || item.equals("zh_hans") || item.equals("chs") || item.equals("gb")) {
+                normalized.add("zh-Hans");
+            } else if (item.equals("zh-hant") || item.equals("zh_hant") || item.equals("cht") || item.equals("big5")) {
+                normalized.add("zh-Hant");
+            }
+        }
+        return String.join(",", normalized);
     }
 
     private boolean getBooleanConfig(String key, boolean defaultValue) {

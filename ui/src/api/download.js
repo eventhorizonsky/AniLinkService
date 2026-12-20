@@ -63,3 +63,9 @@ export const refreshTrackerList = () =>
 
 export const testResourceConnection = () =>
   axios.post(`${API_BASE}/resource-search/test-connection`).then((r) => r.data)
+
+export const getAutoFillStatus = () =>
+  axios.get(`${API_BASE}/admin/auto-fill/status`).then((r) => r.data)
+
+export const runAutoFillNow = () =>
+  axios.post(`${API_BASE}/admin/auto-fill/run`).then((r) => r.data)
