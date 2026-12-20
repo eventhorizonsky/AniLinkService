@@ -347,12 +347,6 @@ public class AutoFillService {
 
     private void processTarget(AutoFillTarget target, AutoFillPreferences prefs) {
         LocalDateTime now = LocalDateTime.now();
-        AutoFillAttempt active = attemptRepository.findByTargetIdAndStatusIn(target.getId(), ACTIVE_ATTEMPT_STATUSES)
-                .stream().max(Comparator.comparing(AutoFillAttempt::getId)).orElse(null);
-        if (active != null) {
-            monitorAttempt(target, active, prefs);
-            return;
-        }
         AutoFillMetadataService.ResolvedTarget resolved = metadataService.resolve(
                 target.getAnimeId(), target.getBangumiSubjectId(), target.getAnimeTitle());
         if (resolved == null) {
@@ -377,7 +371,12 @@ public class AutoFillService {
         Set<Integer> covered = computeCoverage(target, resolved);
         target.setCoveredEpisodes(covered.size());
         target.setLastCheckedAt(now);
+        AutoFillAttempt active = attemptRepository.findByTargetIdAndStatusIn(target.getId(), ACTIVE_ATTEMPT_STATUSES)
+                .stream().max(Comparator.comparing(AutoFillAttempt::getId)).orElse(null);
         if (covered.size() >= episodes.size()) {
+            if (active != null) {
+                cancelAttempt(active, "目标集数已全部覆盖，取消多余下载");
+            }
             target.setStatus(AutoFillTarget.STATUS_COMPLETED);
             target.setLastError(null);
             target.setNextCheckAt(now.plusMinutes(prefs.checkIntervalMinutes()));
@@ -389,6 +388,20 @@ public class AutoFillService {
             if (!covered.contains(episode.position())) {
                 missing.add(episode.position());
             }
+        }
+        if (active != null) {
+            Set<Integer> planned = parsePositions(active.getPlannedEpisodes());
+            boolean includesAlreadyCovered = planned.stream().anyMatch(covered::contains);
+            if (includesAlreadyCovered && isAttemptInProgress(active)) {
+                cancelAttempt(active, "媒体库覆盖情况已变化，取消下载并重新规划缺失集");
+                target.setStatus(AutoFillTarget.STATUS_ACTIVE);
+                target.setLastError(null);
+                target.setNextCheckAt(now);
+                targetRepository.save(target);
+                return;
+            }
+            monitorAttempt(target, active, prefs);
+            return;
         }
         if (target.getLibraryId() == null) {
             target.setStatus(AutoFillTarget.STATUS_ERROR);
@@ -407,6 +420,18 @@ public class AutoFillService {
             targetRepository.save(target);
             return;
         }
+        // 优先覆盖更多缺失集；覆盖集数相同时，优先不会额外下载已覆盖集的候选（如只缺第 7 集时优先单集资源）。
+        choices.sort((a, b) -> {
+            int aMissing = (int) a.decision().plannedPositions().stream().filter(missing::contains).count();
+            int bMissing = (int) b.decision().plannedPositions().stream().filter(missing::contains).count();
+            int c = Integer.compare(bMissing, aMissing);
+            if (c != 0) return c;
+            int aExtra = a.decision().plannedPositions().size() - aMissing;
+            int bExtra = b.decision().plannedPositions().size() - bMissing;
+            c = Integer.compare(aExtra, bExtra);
+            if (c != 0) return c;
+            return Integer.compare(b.decision().score(), a.decision().score());
+        });
         Set<String> attempted = attemptRepository.findByTargetIdOrderByCreatedAtDesc(target.getId()).stream()
                 .map(AutoFillAttempt::getInfohash).collect(Collectors.toSet());
         int skipped = 0;
@@ -462,6 +487,27 @@ public class AutoFillService {
         target.setLastError(skipped > 0 ? "暂无新的可用候选资源（已跳过 " + skipped + " 个）" : "暂无符合条件的候选资源");
         target.setNextCheckAt(now.plusMinutes(prefs.checkIntervalMinutes()));
         targetRepository.save(target);
+    }
+
+    private boolean isAttemptInProgress(AutoFillAttempt attempt) {
+        return AutoFillAttempt.STATUS_PENDING.equals(attempt.getStatus())
+                || AutoFillAttempt.STATUS_DOWNLOADING.equals(attempt.getStatus());
+    }
+
+    private void cancelAttempt(AutoFillAttempt attempt, String reason) {
+        try {
+            if (attempt.getDownloadTaskId() != null) {
+                resourceDownloadService.cancelTask(attempt.getDownloadTaskId());
+            }
+        } catch (Exception e) {
+            log.warn("Auto-fill cancel download task {} failed: {}", attempt.getDownloadTaskId(), e.getMessage());
+        }
+        attempt.setStatus(AutoFillAttempt.STATUS_CANCELLED);
+        attempt.setErrorMessage(reason);
+        attempt.setFinishedAt(LocalDateTime.now());
+        attemptRepository.save(attempt);
+        log.info("Auto-fill cancelled attempt {} (task {}) for target {}: {}",
+                attempt.getId(), attempt.getDownloadTaskId(), attempt.getTargetId(), reason);
     }
 
     private void monitorAttempt(AutoFillTarget target, AutoFillAttempt attempt, AutoFillPreferences prefs) {
@@ -587,10 +633,6 @@ public class AutoFillService {
                 target.getAnimeId(), PageRequest.of(0, 1000, Sort.by(Sort.Direction.ASC, "id"))).getContent();
         for (MediaFile file : files) {
             if (file.getMatchStatus() != MatchStatus.MATCHED || file.getEpisodeId() == null) {
-                continue;
-            }
-            if (target.getLibraryId() != null && file.getLibrary() != null
-                    && !target.getLibraryId().equals(file.getLibrary().getId())) {
                 continue;
             }
             Integer position = byEpisodeId.get(file.getEpisodeId());
