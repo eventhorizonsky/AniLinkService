@@ -691,11 +691,15 @@ public class ResourceDownloadService {
                 updateProgress(taskId, progress, downloadedBytes, totalBytes, downloadSpeed, uploadSpeed);
 
                 if (!status.isFinished()) {
-                    if (downloadedBytes > lastDownloadedBytes || downloadSpeed > 0) {
-                        lastProgressMs = System.currentTimeMillis();
+                    long nowMs = System.currentTimeMillis();
+                    // 只认实际下载字节增长，不能用 downloadSpeed > 0 判断进度：
+                    // jlibtorrent 的 downloadRate 包含协议/Tracker 开销，死种可能长期显示几十 B/s
+                    // 但 downloadedBytes 完全不变；旧逻辑会不断重置停滞计时，导致永不进入 STALLED。
+                    if (downloadedBytes > lastDownloadedBytes) {
+                        lastProgressMs = nowMs;
                         lastDownloadedBytes = downloadedBytes;
                     } else if (stallTimeoutSeconds > 0
-                            && System.currentTimeMillis() - lastProgressMs >= stallTimeoutSeconds * 1000L) {
+                            && nowMs - lastProgressMs >= stallTimeoutSeconds * 1000L) {
                         throw new DownloadStalledException("下载停滞: 超过 " + stallTimeoutSeconds + " 秒无新进度，请检查做种情况或重试");
                     }
                 }
