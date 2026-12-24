@@ -68,6 +68,7 @@ public class AutoFillCandidateMatcher {
     private static final Pattern RES_720 = Pattern.compile("(?i)(720p|1280\\s*[x×]\\s*720)");
     private static final Pattern RES_480 = Pattern.compile("(?i)480p");
     private static final Pattern RES_1440 = Pattern.compile("(?i)1440p");
+    private static final Pattern FILE_SIZE = Pattern.compile("(?i)([0-9]+(?:\\.[0-9]+)?)\\s*(TB|GB|GiB|MB|MiB|KB|KiB|B)\\b");
 
     private static final Pattern SIMPLIFIED = Pattern.compile("(?i)(简体|簡體|简中|簡中|chs|简日|簡日|简繁|簡繁|官方简繁|官方簡繁|简体双语|繁體雙語)");
     private static final Pattern TRADITIONAL = Pattern.compile("(?i)(繁体|繁體|繁中|繁中|cht|big5|繁日|簡繁|简繁|官方简繁|官方簡繁)");
@@ -77,9 +78,12 @@ public class AutoFillCandidateMatcher {
     private static final Pattern CN_RANGE = Pattern.compile("第\\s*(\\d{1,3})\\s*[-~～至]\\s*(\\d{1,3})\\s*[话話集]");
     private static final Pattern TV_RANGE = Pattern.compile("(?<![\\dA-Za-z])(\\d{1,3})\\s*[-~～至]\\s*(\\d{1,3})\\s*(?:TV|全集|全|集)");
     private static final Pattern BARE_RANGE = Pattern.compile("(?i)(?:\\||\\s)(\\d{1,3})\\s*[-~～至]\\s*(\\d{1,3})(?=\\s|\\[|\\]|$)");
+    private static final Pattern LOOSE_RANGE = Pattern.compile("(?i)(?<![\\dA-Za-z])(\\d{1,3})\\s*[-~～至]\\s*(\\d{1,3})(?=\\s*(?:\\+|Fin\\b|END\\b|全集|全|TV|\\[|\\]|\\)|$))");
+    private static final Pattern EPISODE_BEFORE_BRACKET = Pattern.compile("(?i)(?<![\\dA-Za-z])(0[1-9]|[1-9]\\d)(?=\\s*[\\[【][^\\]】]*(?:BD|BDRip|WEB|1080|720|HEVC|AVC|AV1|简|繁|字幕|Fin|全集))");
     private static final Pattern BRACKET_SINGLE = Pattern.compile("[\\[【]\\s*(\\d{1,3})\\s*[\\]】]");
     private static final Pattern CN_SINGLE = Pattern.compile("第\\s*(\\d{1,3})\\s*[话話集]");
     private static final Pattern DASH_SINGLE = Pattern.compile("\\s[-–—]\\s*(\\d{1,3})\\s*(?=[\\[(（])");
+    private static final Pattern FIRST_LEADING_BRACKET_GROUP = Pattern.compile("^\\s*[\\[【(][^\\]】)]*[\\]】)]\\s*");
 
     private static final Pattern NON_VIDEO = Pattern.compile("(?i)(原声带|原聲帶|サウンドトラック|soundtrack|音乐会|音樂會|concert|主题曲|主題曲|广播剧|廣播劇|dramacd|音乐合集)");
     private static final Pattern MOVIE = Pattern.compile("(?i)(剧场版|劇場版|电影版|電影版|the\\s*movie|movie)");
@@ -150,7 +154,9 @@ public class AutoFillCandidateMatcher {
                 return AutoFillMatchDecision.reject("sibling_title_matched");
             }
         }
-        boolean baseMatched = ctx.bases().stream().anyMatch(b -> b.length() >= 3 && normalizedTitle.contains(b));
+        String normalizedAfterFirstGroup = normalize(stripFirstLeadingBracketGroup(title));
+        boolean baseMatched = ctx.bases().stream().anyMatch(b -> b.length() >= 3
+                && matchesBase(normalizedTitle, normalizedAfterFirstGroup, b));
         if (!baseMatched) {
             return AutoFillMatchDecision.reject("base_title_not_matched");
         }
@@ -197,7 +203,9 @@ public class AutoFillCandidateMatcher {
                 return AutoFillMatchDecision.reject("sequel_without_season_marker");
             }
         } else if (targetOrdinal != null && targetOrdinal > 1) {
-            return AutoFillMatchDecision.reject("sequel_without_season_marker");
+            if (!hasTargetCumulativeEpisodeEvidence(ctx, title)) {
+                return AutoFillMatchDecision.reject("sequel_without_season_marker");
+            }
         }
         if (multiSeasonPack && !prefs.allowMultiSeasonPack()) {
             return AutoFillMatchDecision.reject("multi_season_pack");
@@ -209,6 +217,11 @@ public class AutoFillCandidateMatcher {
         }
         if (resolution < prefs.minResolution()) {
             return AutoFillMatchDecision.reject("below_min_resolution:" + resolution);
+        }
+        long fileSizeBytes = parseFileSizeBytes(item.getFileSize());
+        if (prefs.maxDownloadSizeGb() > 0 && fileSizeBytes > 0
+                && fileSizeBytes > (long) (prefs.maxDownloadSizeGb() * 1024L * 1024L * 1024L)) {
+            return AutoFillMatchDecision.reject("exceeds_max_size:" + item.getFileSize());
         }
         Set<String> languages = detectLanguages(title);
         if (languages.isEmpty()) {
@@ -382,6 +395,17 @@ public class AutoFillCandidateMatcher {
         while (m.find()) {
             addRange(numbers, parseInt(m.group(1)), parseInt(m.group(2)));
         }
+        m = LOOSE_RANGE.matcher(t);
+        while (m.find()) {
+            addRange(numbers, parseInt(m.group(1)), parseInt(m.group(2)));
+        }
+        m = EPISODE_BEFORE_BRACKET.matcher(t);
+        while (m.find()) {
+            int v = parseInt(m.group(1));
+            if (v > 0 && v <= 999) {
+                numbers.add(v);
+            }
+        }
         m = BRACKET_SINGLE.matcher(t);
         while (m.find()) {
             int v = parseInt(m.group(1));
@@ -423,6 +447,57 @@ public class AutoFillCandidateMatcher {
         }
     }
 
+    private boolean hasTargetCumulativeEpisodeEvidence(AutoFillTargetContext ctx, String title) {
+        Set<Integer> numbers = extractEpisodeNumbers(title);
+        if (numbers.isEmpty()) {
+            return false;
+        }
+        int count = ctx.episodes().size();
+        Set<Integer> rawNumbers = ctx.episodes().stream()
+                .map(AutoFillEpisode::rawNumber)
+                .collect(java.util.stream.Collectors.toSet());
+        boolean allInRaw = numbers.stream().allMatch(rawNumbers::contains);
+        boolean allInOffset = ctx.absoluteOffset() > 0
+                && numbers.stream().allMatch(v -> v > ctx.absoluteOffset() && v <= ctx.absoluteOffset() + count);
+        boolean hasCumulativeNumber = numbers.stream().anyMatch(v -> v > count);
+        return hasCumulativeNumber && (allInRaw || allInOffset);
+    }
+
+    private boolean matchesBase(String normalizedTitle, String normalizedAfterFirstGroup, String base) {
+        boolean latin = base.chars().anyMatch(c -> c >= 'a' && c <= 'z');
+        if (!latin) {
+            return normalizedTitle.contains(base);
+        }
+        return containsLatinBaseAtBoundary(normalizedTitle, base)
+                || containsLatinBaseAtBoundary(normalizedAfterFirstGroup, base);
+    }
+
+    private boolean containsLatinBaseAtBoundary(String normalizedTitle, String base) {
+        int from = 0;
+        while (from < normalizedTitle.length()) {
+            int idx = normalizedTitle.indexOf(base, from);
+            if (idx < 0) {
+                return false;
+            }
+            if (idx == 0) {
+                return true;
+            }
+            char prev = normalizedTitle.charAt(idx - 1);
+            if (prev < 'a' || prev > 'z') {
+                return true;
+            }
+            from = idx + 1;
+        }
+        return false;
+    }
+
+    private String stripFirstLeadingBracketGroup(String title) {
+        if (title == null) {
+            return "";
+        }
+        return FIRST_LEADING_BRACKET_GROUP.matcher(title).replaceFirst("");
+    }
+
     public int detectResolution(String title) {
         String t = title == null ? "" : title;
         if (RES_2160.matcher(t).find()) return 2160;
@@ -431,6 +506,39 @@ public class AutoFillCandidateMatcher {
         if (RES_720.matcher(t).find()) return 720;
         if (RES_480.matcher(t).find()) return 480;
         return 0;
+    }
+
+    private long parseFileSizeBytes(String fileSize) {
+        if (fileSize == null || fileSize.isBlank()) {
+            return 0;
+        }
+        String text = fileSize.trim();
+        if (text.matches("\\d+")) {
+            try {
+                return Long.parseLong(text);
+            } catch (NumberFormatException ignored) {
+                return 0;
+            }
+        }
+        Matcher m = FILE_SIZE.matcher(text);
+        if (!m.find()) {
+            return 0;
+        }
+        double value;
+        try {
+            value = Double.parseDouble(m.group(1));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+        String unit = m.group(2).toUpperCase(Locale.ROOT);
+        double multiplier = switch (unit) {
+            case "TB" -> 1024d * 1024 * 1024 * 1024;
+            case "GB", "GIB" -> 1024d * 1024 * 1024;
+            case "MB", "MIB" -> 1024d * 1024;
+            case "KB", "KIB" -> 1024d;
+            default -> 1d;
+        };
+        return (long) (value * multiplier);
     }
 
     public Set<String> detectLanguages(String title) {

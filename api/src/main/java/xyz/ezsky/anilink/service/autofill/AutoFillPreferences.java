@@ -19,6 +19,31 @@ public record AutoFillPreferences(
         List<String> preferredSubgroups,
         List<String> excludedSubgroups,
         boolean allowMultiSeasonPack,
-        int checkIntervalMinutes
+        int checkIntervalMinutes,
+        boolean excludeAiring,
+        double maxDownloadSizeGb,
+        boolean allowQualityFallback
 ) {
+    public AutoFillPreferences(
+            boolean enabled,
+            String minRole,
+            Long libraryId,
+            int minResolution,
+            Set<String> subtitleLanguages,
+            Set<String> subtitleModes,
+            List<String> preferredSubgroups,
+            List<String> excludedSubgroups,
+            boolean allowMultiSeasonPack,
+            int checkIntervalMinutes
+    ) {
+        this(enabled, minRole, libraryId, minResolution, subtitleLanguages, subtitleModes,
+                preferredSubgroups, excludedSubgroups, allowMultiSeasonPack, checkIntervalMinutes,
+                false, 0, false);
+    }
+
+    public AutoFillPreferences withMinResolution(int resolution) {
+        return new AutoFillPreferences(enabled, minRole, libraryId, resolution, subtitleLanguages,
+                subtitleModes, preferredSubgroups, excludedSubgroups, allowMultiSeasonPack,
+                checkIntervalMinutes, excludeAiring, maxDownloadSizeGb, allowQualityFallback);
+    }
 }

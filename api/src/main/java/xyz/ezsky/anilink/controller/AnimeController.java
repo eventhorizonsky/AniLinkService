@@ -12,6 +12,7 @@ import xyz.ezsky.anilink.model.vo.ApiResponseVO;
 import xyz.ezsky.anilink.model.vo.EpisodeVO;
 import xyz.ezsky.anilink.model.vo.PageVO;
 import xyz.ezsky.anilink.service.AnimeService;
+import xyz.ezsky.anilink.service.AutoFillService;
 
 import java.util.List;
 
@@ -28,6 +29,9 @@ public class AnimeController {
 
     @Autowired
     private AnimeService animeService;
+
+    @Autowired
+    private AutoFillService autoFillService;
 
     /**
      * 获取所有动漫列表（分页）
@@ -87,6 +91,14 @@ public class AnimeController {
             @RequestParam(defaultValue = "20") Integer pageSize) {
         PageVO<EpisodeVO> episodesPage = animeService.getEpisodesByAnimeId(animeId, page, pageSize);
         return ApiResponseVO.success(episodesPage);
+    }
+
+    @Operation(summary = "获取番剧自动补全下载进度", description = "公开返回当前番剧正在进行的自动补全下载项与进度")
+    @GetMapping("/{animeId}/auto-fill-downloads")
+    public ApiResponseVO<List<java.util.Map<String, Object>>> getAutoFillDownloads(
+            @Parameter(description = "弹幕库动漫ID", required = true)
+            @PathVariable Long animeId) {
+        return ApiResponseVO.success(autoFillService.getAnimeDownloads(animeId));
     }
 
     /**

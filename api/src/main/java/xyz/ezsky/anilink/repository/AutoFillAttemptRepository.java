@@ -4,13 +4,12 @@ import xyz.ezsky.anilink.model.entity.AutoFillAttempt;
 import xyz.ezsky.anilink.repository.base.BaseRepository;
 
 import java.util.List;
-import java.util.Optional;
 
 public interface AutoFillAttemptRepository extends BaseRepository<AutoFillAttempt, Long> {
 
     List<AutoFillAttempt> findByTargetIdOrderByCreatedAtDesc(Long targetId);
 
-    Optional<AutoFillAttempt> findByTargetIdAndInfohash(Long targetId, String infohash);
+    List<AutoFillAttempt> findByTargetIdAndInfohashOrderByCreatedAtDescIdDesc(Long targetId, String infohash);
 
     List<AutoFillAttempt> findByTargetIdAndStatusIn(Long targetId, List<String> statuses);
 

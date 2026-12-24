@@ -109,6 +109,9 @@ public class SiteConfigService {
     private static final String AUTO_FILL_EXCLUDED_SUBGROUPS = "auto_fill_excluded_subgroups";
     private static final String AUTO_FILL_ALLOW_MULTI_SEASON_PACK = "auto_fill_allow_multi_season_pack";
     private static final String AUTO_FILL_CHECK_INTERVAL_MINUTES = "auto_fill_check_interval_minutes";
+    private static final String AUTO_FILL_EXCLUDE_AIRING = "auto_fill_exclude_airing";
+    private static final String AUTO_FILL_MAX_DOWNLOAD_SIZE_GB = "auto_fill_max_download_size_gb";
+    private static final String AUTO_FILL_ALLOW_QUALITY_FALLBACK = "auto_fill_allow_quality_fallback";
     private static final String SCHEDULED_TASK_ENABLED_PREFIX = "scheduled_task_enabled.";
     private static final String DEFAULT_DANDAN_BASE_URL = "https://api.dandanplay.net";
 
@@ -208,6 +211,9 @@ public class SiteConfigService {
         vo.setAutoFillExcludedSubgroups(getAutoFillExcludedSubgroups());
         vo.setAutoFillAllowMultiSeasonPack(isAutoFillAllowMultiSeasonPack());
         vo.setAutoFillCheckIntervalMinutes(getAutoFillCheckIntervalMinutes());
+        vo.setAutoFillExcludeAiring(isAutoFillExcludeAiring());
+        vo.setAutoFillMaxDownloadSizeGb(getAutoFillMaxDownloadSizeGb());
+        vo.setAutoFillAllowQualityFallback(isAutoFillAllowQualityFallback());
         
         return vo;
     }
@@ -485,6 +491,31 @@ public class SiteConfigService {
                 "自动补全追番检查间隔（分钟）"
             );
         }
+        if (request.getAutoFillExcludeAiring() != null) {
+            saveOrUpdateConfig(
+                AUTO_FILL_EXCLUDE_AIRING,
+                String.valueOf(request.getAutoFillExcludeAiring()),
+                "自动补全是否排除连载中的番剧"
+            );
+        }
+        if (request.getAutoFillMaxDownloadSizeGb() != null) {
+            double sizeGb = request.getAutoFillMaxDownloadSizeGb();
+            if (Double.isNaN(sizeGb) || Double.isInfinite(sizeGb) || sizeGb < 0) {
+                throw new IllegalArgumentException("自动补全资源体积上限不能小于 0");
+            }
+            saveOrUpdateConfig(
+                AUTO_FILL_MAX_DOWNLOAD_SIZE_GB,
+                String.valueOf(sizeGb),
+                "单个自动补全资源最大体积（GB），0 表示不限制"
+            );
+        }
+        if (request.getAutoFillAllowQualityFallback() != null) {
+            saveOrUpdateConfig(
+                AUTO_FILL_ALLOW_QUALITY_FALLBACK,
+                String.valueOf(request.getAutoFillAllowQualityFallback()),
+                "目标画质均不符合时是否允许降低画质匹配"
+            );
+        }
     }
 
     public boolean isRegisterEnabled() {
@@ -740,6 +771,27 @@ public class SiteConfigService {
         return Math.max(1, getIntConfig(AUTO_FILL_CHECK_INTERVAL_MINUTES, 30));
     }
 
+    public boolean isAutoFillExcludeAiring() {
+        return getBooleanConfig(AUTO_FILL_EXCLUDE_AIRING, false);
+    }
+
+    public double getAutoFillMaxDownloadSizeGb() {
+        String value = getConfigValue(AUTO_FILL_MAX_DOWNLOAD_SIZE_GB);
+        if (value == null || value.isBlank()) {
+            return 0;
+        }
+        try {
+            double parsed = Double.parseDouble(value.trim());
+            return Double.isFinite(parsed) && parsed > 0 ? parsed : 0;
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    public boolean isAutoFillAllowQualityFallback() {
+        return getBooleanConfig(AUTO_FILL_ALLOW_QUALITY_FALLBACK, false);
+    }
+
     public AutoFillPreferences getAutoFillPreferences() {
         return new AutoFillPreferences(
                 isAutoFillEnabled(),
@@ -751,7 +803,10 @@ public class SiteConfigService {
                 getAutoFillPreferredSubgroups(),
                 getAutoFillExcludedSubgroups(),
                 isAutoFillAllowMultiSeasonPack(),
-                getAutoFillCheckIntervalMinutes()
+                getAutoFillCheckIntervalMinutes(),
+                isAutoFillExcludeAiring(),
+                getAutoFillMaxDownloadSizeGb(),
+                isAutoFillAllowQualityFallback()
         );
     }
 

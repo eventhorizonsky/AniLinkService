@@ -14,7 +14,7 @@ import java.util.Map;
  */
 @RestController
 @RequestMapping("/api/admin/auto-fill")
-@Tag(name = "自动补全追番", description = "自动补全追番状态与手动检查")
+@Tag(name = "自动补全追番", description = "自动补全追番状态、候选与日志查看及手动切换")
 @SaCheckRole("super-admin")
 public class AutoFillController {
 
@@ -35,5 +35,67 @@ public class AutoFillController {
     public ApiResponseVO<String> run() {
         autoFillService.triggerNowAsync();
         return ApiResponseVO.success("ok", "自动补全检查已触发");
+    }
+
+    @GetMapping("/targets/{targetId}")
+    @Operation(summary = "获取自动补全目标详情", description = "返回目标信息、最近候选快照、全部尝试记录及最近日志")
+    public ApiResponseVO<Map<String, Object>> targetDetail(@PathVariable Long targetId) {
+        try {
+            return ApiResponseVO.success(autoFillService.getTargetDetail(targetId));
+        } catch (IllegalArgumentException e) {
+            return ApiResponseVO.fail(404, e.getMessage());
+        } catch (Exception e) {
+            return ApiResponseVO.fail("获取目标详情失败: " + e.getMessage());
+        }
+    }
+
+    @PostMapping("/targets/{targetId}/candidates/refresh")
+    @Operation(summary = "手动刷新目标候选", description = "重新解析元数据与缺失集并检索候选快照，不启动或取消下载")
+    public ApiResponseVO<Map<String, Object>> refreshCandidates(@PathVariable Long targetId) {
+        try {
+            return ApiResponseVO.success(autoFillService.refreshCandidates(targetId), "候选已刷新");
+        } catch (IllegalArgumentException e) {
+            return ApiResponseVO.fail(400, e.getMessage());
+        } catch (Exception e) {
+            return ApiResponseVO.fail("刷新候选失败: " + e.getMessage());
+        }
+    }
+
+    @PostMapping("/targets/{targetId}/candidates/{candidateId}/select")
+    @Operation(summary = "手动切换候选", description = "取消该目标当前活跃尝试，并立即使用指定候选启动下载")
+    public ApiResponseVO<Map<String, Object>> selectCandidate(
+            @PathVariable Long targetId,
+            @PathVariable Long candidateId) {
+        try {
+            return ApiResponseVO.success(autoFillService.selectCandidate(targetId, candidateId), "已切换候选并启动下载");
+        } catch (IllegalArgumentException e) {
+            return ApiResponseVO.fail(400, e.getMessage());
+        } catch (Exception e) {
+            return ApiResponseVO.fail("切换候选失败: " + e.getMessage());
+        }
+    }
+
+    @PostMapping("/targets/{targetId}/ignore")
+    @Operation(summary = "忽略该番剧", description = "取消当前活跃尝试，之后不再自动检查新资源")
+    public ApiResponseVO<Map<String, Object>> ignoreTarget(@PathVariable Long targetId) {
+        try {
+            return ApiResponseVO.success(autoFillService.setIgnored(targetId, true), "已忽略该番剧");
+        } catch (IllegalArgumentException e) {
+            return ApiResponseVO.fail(400, e.getMessage());
+        } catch (Exception e) {
+            return ApiResponseVO.fail("忽略番剧失败: " + e.getMessage());
+        }
+    }
+
+    @PostMapping("/targets/{targetId}/unignore")
+    @Operation(summary = "取消忽略该番剧", description = "恢复自动补全检查")
+    public ApiResponseVO<Map<String, Object>> unignoreTarget(@PathVariable Long targetId) {
+        try {
+            return ApiResponseVO.success(autoFillService.setIgnored(targetId, false), "已取消忽略");
+        } catch (IllegalArgumentException e) {
+            return ApiResponseVO.fail(400, e.getMessage());
+        } catch (Exception e) {
+            return ApiResponseVO.fail("取消忽略失败: " + e.getMessage());
+        }
     }
 }

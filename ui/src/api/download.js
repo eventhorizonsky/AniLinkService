@@ -69,3 +69,18 @@ export const getAutoFillStatus = () =>
 
 export const runAutoFillNow = () =>
   axios.post(`${API_BASE}/admin/auto-fill/run`).then((r) => r.data)
+
+export const getAutoFillTargetDetail = (targetId) =>
+  axios.get(`${API_BASE}/admin/auto-fill/targets/${targetId}`).then((r) => r.data)
+
+export const refreshAutoFillCandidates = (targetId) =>
+  axios.post(`${API_BASE}/admin/auto-fill/targets/${targetId}/candidates/refresh`).then((r) => r.data)
+
+export const selectAutoFillCandidate = (targetId, candidateId) =>
+  axios.post(`${API_BASE}/admin/auto-fill/targets/${targetId}/candidates/${candidateId}/select`).then((r) => r.data)
+
+export const ignoreAutoFillTarget = (targetId) =>
+  axios.post(`${API_BASE}/admin/auto-fill/targets/${targetId}/ignore`).then((r) => r.data)
+
+export const unignoreAutoFillTarget = (targetId) =>
+  axios.post(`${API_BASE}/admin/auto-fill/targets/${targetId}/unignore`).then((r) => r.data)

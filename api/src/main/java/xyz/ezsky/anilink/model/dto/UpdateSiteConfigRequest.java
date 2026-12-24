@@ -181,6 +181,15 @@ public class UpdateSiteConfigRequest {
     @Schema(description = "自动补全检查间隔（分钟）", example = "30")
     private Integer autoFillCheckIntervalMinutes;
 
+    @Schema(description = "是否排除连载中的番剧", example = "false")
+    private Boolean autoFillExcludeAiring;
+
+    @Schema(description = "单个自动补全资源最大体积（GB），0 表示不限制", example = "0")
+    private Double autoFillMaxDownloadSizeGb;
+
+    @Schema(description = "目标画质均不符合时是否允许降低画质匹配", example = "false")
+    private Boolean autoFillAllowQualityFallback;
+
     public String getDandanBaseUrl() {
         return dandanBaseUrl;
     }

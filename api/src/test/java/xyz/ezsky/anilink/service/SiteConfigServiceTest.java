@@ -57,6 +57,9 @@ class SiteConfigServiceTest {
         assertThat(prefs.subtitleModes()).containsExactly("embedded", "external", "unknown");
         assertThat(prefs.allowMultiSeasonPack()).isFalse();
         assertThat(prefs.checkIntervalMinutes()).isEqualTo(30);
+        assertThat(prefs.excludeAiring()).isFalse();
+        assertThat(prefs.maxDownloadSizeGb()).isZero();
+        assertThat(prefs.allowQualityFallback()).isFalse();
     }
 
     @Test
@@ -72,6 +75,9 @@ class SiteConfigServiceTest {
         request.setAutoFillExcludedSubgroups(List.of("BadGroup"));
         request.setAutoFillAllowMultiSeasonPack(true);
         request.setAutoFillCheckIntervalMinutes(5);
+        request.setAutoFillExcludeAiring(true);
+        request.setAutoFillMaxDownloadSizeGb(8.5);
+        request.setAutoFillAllowQualityFallback(true);
 
         service.updateSiteConfig(request);
 
@@ -86,6 +92,9 @@ class SiteConfigServiceTest {
         assertThat(prefs.excludedSubgroups()).containsExactly("BadGroup");
         assertThat(prefs.allowMultiSeasonPack()).isTrue();
         assertThat(prefs.checkIntervalMinutes()).isEqualTo(5);
+        assertThat(prefs.excludeAiring()).isTrue();
+        assertThat(prefs.maxDownloadSizeGb()).isEqualTo(8.5);
+        assertThat(prefs.allowQualityFallback()).isTrue();
     }
 
     @Test

@@ -28,6 +28,7 @@ public class AutoFillTarget {
     public static final String STATUS_VERIFYING = "VERIFYING";
     public static final String STATUS_COMPLETED = "COMPLETED";
     public static final String STATUS_PAUSED = "PAUSED";
+    public static final String STATUS_IGNORED = "IGNORED";
     public static final String STATUS_ERROR = "ERROR";
 
     @Id

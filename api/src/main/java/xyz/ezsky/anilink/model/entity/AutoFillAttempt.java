@@ -8,17 +8,16 @@ import java.time.LocalDateTime;
 /**
  * 自动补全的一次资源尝试。
  *
- * <p>同一目标下同一 infohash 只保留一条记录；失败/停滞的记录会阻止该候选在冷却期内被反复选中，
- * 调度器从剩余候选中选择下一个。下载任务表只负责执行，尝试表负责长期状态与替换依据。</p>
+ * <p>每次尝试保留一条记录；自动调度会跳过目标下已经尝试过的 infohash，
+ * 管理员手动切换时允许对同一候选重新发起一次尝试并保留历史。</p>
  */
 @Entity
 @Data
 @Table(name = "auto_fill_attempt", indexes = {
         @Index(name = "idx_auto_fill_attempt_target", columnList = "target_id"),
         @Index(name = "idx_auto_fill_attempt_status", columnList = "status"),
-        @Index(name = "idx_auto_fill_attempt_task", columnList = "download_task_id")
-}, uniqueConstraints = {
-        @UniqueConstraint(name = "uk_auto_fill_attempt_target_hash", columnNames = "target_id, infohash")
+        @Index(name = "idx_auto_fill_attempt_task", columnList = "download_task_id"),
+        @Index(name = "idx_auto_fill_attempt_target_hash", columnList = "target_id, infohash")
 })
 public class AutoFillAttempt {
 
@@ -59,6 +58,9 @@ public class AutoFillAttempt {
     @Column(name = "subgroup_name", length = 255)
     private String subgroupName;
 
+    @Column(name = "type_name", length = 255)
+    private String typeName;
+
     @Column(name = "library_id")
     private Long libraryId;
 
@@ -76,6 +78,24 @@ public class AutoFillAttempt {
 
     @Column(name = "score")
     private Integer score;
+
+    @Column(name = "download_status", length = 32)
+    private String downloadStatus;
+
+    @Column(name = "progress_percent")
+    private Integer progressPercent;
+
+    @Column(name = "downloaded_bytes")
+    private Long downloadedBytes;
+
+    @Column(name = "total_bytes")
+    private Long totalBytes;
+
+    @Column(name = "speed_text", length = 100)
+    private String speedText;
+
+    @Column(name = "progress_updated_at")
+    private LocalDateTime progressUpdatedAt;
 
     @Column(name = "error_message", columnDefinition = "TEXT")
     private String errorMessage;

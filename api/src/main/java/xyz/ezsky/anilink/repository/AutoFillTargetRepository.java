@@ -11,6 +11,8 @@ public interface AutoFillTargetRepository extends BaseRepository<AutoFillTarget,
 
     Optional<AutoFillTarget> findByFollowId(Long followId);
 
+    List<AutoFillTarget> findByAnimeIdOrderByIdAsc(Long animeId);
+
     List<AutoFillTarget> findByUserIdOrderByUpdatedAtDesc(Long userId);
 
     List<AutoFillTarget> findByStatusIn(List<String> statuses);

@@ -128,6 +128,8 @@
           @next="watchNextEpisode"
         />
 
+        <AnimeDownloadProgress :anime-id="resolvedAnimeId" />
+
         <!-- 分集/评论切换：仅当评论区可用时展示 -->
         <div v-if="showCommentsTab" class="detail-section-tabs">
           <button
@@ -251,6 +253,7 @@ import FooterLinks from '../components/anime/FooterLinks.vue';
 import BangumiComments from '../components/anime/BangumiComments.vue';
 import BangumiCollectionCard from '../components/anime/BangumiCollectionCard.vue';
 import AnimeLastWatchSection from '../components/anime/AnimeLastWatchSection.vue';
+import AnimeDownloadProgress from '../components/anime/AnimeDownloadProgress.vue';
 import ResourceSelectDialog from '../components/anime/ResourceSelectDialog.vue';
 
 // Props

@@ -372,6 +372,18 @@ public class AnimeService {
      * @return 原始JSON数据
      */
     public String getRawJsonByAnimeId(Long animeId) {
+        return getRawJsonByAnimeId(animeId, BANGUMI_CACHE_TTL_MINUTES);
+    }
+
+    /**
+     * 获取较新的番剧原始 JSON，用于自动补全检查连载剧集变化。
+     * 缓存超过 maxCacheAgeMinutes 时会尝试刷新上游，上游失败仍回退旧缓存。
+     */
+    public String getRawJsonByAnimeIdFresh(Long animeId, long maxCacheAgeMinutes) {
+        return getRawJsonByAnimeId(animeId, maxCacheAgeMinutes);
+    }
+
+    private String getRawJsonByAnimeId(Long animeId, long maxCacheAgeMinutes) {
         String cacheKey = buildBangumiCacheKey(animeId);
         LocalDateTime now = LocalDateTime.now();
 
@@ -379,8 +391,13 @@ public class AnimeService {
         Optional<ApiCache> validCache = apiCacheRepository.findByCacheKeyAndExpireTimeAfter(cacheKey, now);
         String validCacheValue = extractUsableJsonCacheValue(validCache, cacheKey);
         if (validCacheValue != null) {
-            upsertAnimeFromRawJson(animeId, validCacheValue);
-            return validCacheValue;
+            boolean freshEnough = maxCacheAgeMinutes <= 0
+                    || validCache.map(cache -> cache.getUpdatedAt() != null
+                    && !cache.getUpdatedAt().isBefore(now.minusMinutes(maxCacheAgeMinutes))).orElse(false);
+            if (freshEnough) {
+                upsertAnimeFromRawJson(animeId, validCacheValue);
+                return validCacheValue;
+            }
         }
 
         // 路径 B：缓存过期或不存在，请求上游

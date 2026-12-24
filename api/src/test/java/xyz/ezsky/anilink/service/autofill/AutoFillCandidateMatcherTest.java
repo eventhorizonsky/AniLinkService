@@ -20,11 +20,16 @@ class AutoFillCandidateMatcherTest {
     }
 
     private AutoFillTargetContext context(String title, Integer ordinal, int offset, int count, String... siblings) {
+        List<AutoFillEpisode> episodes = episodes(count);
+        return matcher.buildContext(1L, title, List.of(title), ordinal, offset, episodes, "tvseries", List.of(siblings));
+    }
+
+    private List<AutoFillEpisode> episodes(int count) {
         List<AutoFillEpisode> episodes = new ArrayList<>();
         for (int i = 1; i <= count; i++) {
             episodes.add(new AutoFillEpisode("ep" + i, i, i, "第" + i + "话"));
         }
-        return matcher.buildContext(1L, title, List.of(title), ordinal, offset, episodes, "tvseries", List.of(siblings));
+        return episodes;
     }
 
     private ResourceSearchVO.ResourceItem item(String title, String subgroup) {
@@ -54,6 +59,22 @@ class AutoFillCandidateMatcherTest {
                 prefs());
         assertThat(decision.eligible()).as(decision.reason()).isTrue();
         assertThat(decision.plannedPositions()).containsExactly(12);
+    }
+
+    @Test
+    void acceptsCumulativeNumberWithoutSeasonMarkerOnlyWhenItMatchesTargetSeason() {
+        AutoFillTargetContext ctx = context("超超超超超喜欢你的100个女朋友 第三季", 3, 24, 12);
+        AutoFillMatchDecision cumulative = matcher.match(ctx,
+                item("[LoliHouse] 超超超超超喜欢你的100个女朋友 / Hyakkano - 31 [WebRip 1080p HEVC-10bit AAC][简繁内封字幕]", "LoliHouse"),
+                prefs());
+        assertThat(cumulative.eligible()).as(cumulative.reason()).isTrue();
+        assertThat(cumulative.plannedPositions()).containsExactly(7);
+
+        AutoFillMatchDecision earlierSeason = matcher.match(ctx,
+                item("[LoliHouse] 超超超超超喜欢你的100个女朋友 / Hyakkano - 07 [WebRip 1080p HEVC-10bit AAC][简繁内封字幕]", "LoliHouse"),
+                prefs());
+        assertThat(earlierSeason.eligible()).isFalse();
+        assertThat(earlierSeason.reason()).contains("sequel_without_season_marker");
     }
 
     @Test
@@ -105,6 +126,23 @@ class AutoFillCandidateMatcherTest {
     }
 
     @Test
+    void rejectsCandidateExceedingMaxDownloadSize() {
+        AutoFillTargetContext ctx = context("天国大魔境", null, 0, 13);
+        AutoFillPreferences limited = new AutoFillPreferences(true, "advanced-user", 1L, 1080,
+                Set.of("zh-Hans", "zh-Hant"), Set.of("embedded", "external", "unknown"),
+                List.of(), List.of(), false, 30, false, 5, false);
+        ResourceSearchVO.ResourceItem oversized = ResourceSearchVO.ResourceItem.builder()
+                .title("[SweetSub] 天国大魔境 [01-13][1080p][简繁内封]")
+                .subgroupName("SweetSub")
+                .fileSize("8.5 GB")
+                .magnet("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567")
+                .build();
+        AutoFillMatchDecision decision = matcher.match(ctx, oversized, limited);
+        assertThat(decision.eligible()).isFalse();
+        assertThat(decision.reason()).contains("exceeds_max_size");
+    }
+
+    @Test
     void preferredSubgroupRanksHigher() {
         AutoFillTargetContext ctx = context("天国大魔境", null, 0, 13);
         AutoFillPreferences preferred = new AutoFillPreferences(true, "advanced-user", 1L, 1080,
@@ -127,6 +165,52 @@ class AutoFillCandidateMatcherTest {
                 prefs());
         assertThat(decision.eligible()).as(decision.reason()).isTrue();
         assertThat(decision.plannedPositions()).containsExactlyElementsOf(range(1, 13));
+    }
+
+    @Test
+    void parsesRangesFollowedByOvaOrFinMarkers() {
+        AutoFillTargetContext futureDiary = context("未来日记", null, 0, 26);
+        AutoFillMatchDecision withOva = matcher.match(futureDiary,
+                item("[未来日记 Mirai Nikki 1-26+OVA [BD 1920x1080 HEVC 10bit][简繁内封字幕][2011年]", "未知字幕组"),
+                prefs());
+        assertThat(withOva.eligible()).as(withOva.reason()).isTrue();
+        assertThat(withOva.plannedPositions()).containsExactlyElementsOf(range(1, 26));
+
+        AutoFillTargetContext threeBody = matcher.buildContext(17778L, "三体",
+                List.of("三体", "The Three Body Problem", "Three-Body"), null, 0,
+                episodes(15), "tvseries", List.of());
+        AutoFillMatchDecision withFin = matcher.match(threeBody,
+                item("[GM-Team][国漫][三体][The Three-Body Problem][2022][01-15 Fin][AVC][GB][1080P]", "GMTeam"),
+                prefs());
+        assertThat(withFin.eligible()).as(withFin.reason()).isTrue();
+        assertThat(withFin.plannedPositions()).containsExactlyElementsOf(range(1, 15));
+    }
+
+    @Test
+    void parsesSingleEpisodeBeforeQualityBracket() {
+        AutoFillTargetContext ctx = context("未来日记", null, 0, 26);
+        AutoFillMatchDecision decision = matcher.match(ctx,
+                item("未来日记 Mirai Nikki 01 [BD 1920x1080 HEVC x265 10bit][简繁内封字幕]", "未知字幕组"),
+                prefs());
+        assertThat(decision.eligible()).as(decision.reason()).isTrue();
+        assertThat(decision.plannedPositions()).containsExactly(1);
+    }
+
+    @Test
+    void rejectsLatinAliasEmbeddedInsideAnotherTitle() {
+        AutoFillTargetContext ctx = matcher.buildContext(17778L, "三体",
+                List.of("三体", "The Three Body Problem", "Three-Body"), null, 0,
+                episodes(15), "tvseries", List.of());
+        AutoFillMatchDecision wrongWork = matcher.match(ctx,
+                item("[Clarita] 我的三体 章北海传 / My Three-Body Legend of Zhang Beihai 01-09全集 [WebRip 1080p HEVC-10bit AAC][简体内嵌]", "Clarita"),
+                prefs());
+        assertThat(wrongWork.eligible()).isFalse();
+        assertThat(wrongWork.reason()).contains("base_title_not_matched");
+
+        AutoFillMatchDecision valid = matcher.match(ctx,
+                item("[SubGroup] Three-Body Problem [01-15][1080p][简繁内封]", "SubGroup"),
+                prefs());
+        assertThat(valid.eligible()).as(valid.reason()).isTrue();
     }
 
     @Test

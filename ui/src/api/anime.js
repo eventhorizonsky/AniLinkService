@@ -5,6 +5,9 @@
 import axios from 'axios'
 import { API_BASE } from '../utils/constants'
 
+export const getAnimeAutoFillDownloads = (animeId) =>
+  axios.get(`${API_BASE}/animes/${animeId}/auto-fill-downloads`).then((r) => r.data)
+
 export const getAnimeRawJson = (animeId) =>
   axios.get(`${API_BASE}/animes/${animeId}/raw-json`).then((r) => r.data)
 

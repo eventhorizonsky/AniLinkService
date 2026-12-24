@@ -75,6 +75,12 @@ databaseChangeLog:
   - include:
       file: common/db.changelog-v25-auto-fill-tables.yaml
       relativeToChangelogFile: true
+  - include:
+      file: common/db.changelog-v26-auto-fill-candidates-logs.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: common/db.changelog-v27-auto-fill-progress.yaml
+      relativeToChangelogFile: true
   # Database-specific changelogs
   - include:
       file: h2/db.changelog-h2-init.yaml

@@ -27,6 +27,8 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 public class AutoFillMetadataService {
 
+    private static final long METADATA_CACHE_MAX_AGE_MINUTES = 30;
+
     private final AnimeService animeService;
     private final AutoFillCandidateMatcher matcher;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -53,6 +55,7 @@ public class AutoFillMetadataService {
         String type = textField(bangumi, "type");
         List<String> aliases = collectAliases(bangumi, title);
         List<AutoFillEpisode> episodes = collectAiredEpisodes(bangumi);
+        boolean airing = isAiring(bangumi);
         Integer ordinal = matcher.extractOrdinal(title);
         int offset = 0;
         if (!episodes.isEmpty() && episodes.get(0).rawNumber() > 1) {
@@ -64,14 +67,14 @@ public class AutoFillMetadataService {
         AutoFillTargetContext context = matcher.buildContext(
                 resolvedAnimeId, title, aliases, ordinal, offset, episodes, type, siblingTitles);
         List<String> queries = buildQueries(title, aliases);
-        return new ResolvedTarget(resolvedAnimeId, title, type, aliases, context, queries);
+        return new ResolvedTarget(resolvedAnimeId, title, type, aliases, context, queries, airing);
     }
 
     private JsonNode fetchBangumi(Long animeId, Long bangumiSubjectId, String fallbackTitle) {
         try {
             String raw = null;
             if (animeId != null) {
-                raw = animeService.getRawJsonByAnimeId(animeId);
+                raw = animeService.getRawJsonByAnimeIdFresh(animeId, METADATA_CACHE_MAX_AGE_MINUTES);
             }
             if (raw == null && bangumiSubjectId != null) {
                 raw = animeService.getRawJsonByBangumiSubjectId(bangumiSubjectId);
@@ -135,27 +138,45 @@ public class AutoFillMetadataService {
     }
 
     private List<AutoFillEpisode> collectAiredEpisodes(JsonNode bangumi) {
-        List<AutoFillEpisode> rawEpisodes = new ArrayList<>();
+        List<RawEpisode> rawEpisodes = parseRawEpisodes(bangumi);
+        if (rawEpisodes.isEmpty()) {
+            return List.of();
+        }
+        // 部分连载番的元数据会提前列出后续集数但 airDate 为空；若整部作品都没有日期则保留全部，
+        // 若已有明确日期，则只把最后一个有日期集之后的空日期集视为未播，避免误删历史番剧。
+        int lastDatedIndex = -1;
+        for (int i = 0; i < rawEpisodes.size(); i++) {
+            String airDate = rawEpisodes.get(i).airDate();
+            if (airDate != null && airDate.length() >= 10) {
+                lastDatedIndex = i;
+            }
+        }
         LocalDate today = LocalDate.now();
+        List<AutoFillEpisode> result = new ArrayList<>();
+        int position = 1;
+        for (int i = 0; i < rawEpisodes.size(); i++) {
+            RawEpisode ep = rawEpisodes.get(i);
+            if (ep.date() != null && ep.date().isAfter(today)) {
+                continue;
+            }
+            if (ep.date() == null && lastDatedIndex >= 0 && i > lastDatedIndex) {
+                continue;
+            }
+            result.add(new AutoFillEpisode(ep.episodeId(), ep.rawNumber(), position++, ep.title()));
+        }
+        return result;
+    }
+
+    private List<RawEpisode> parseRawEpisodes(JsonNode bangumi) {
+        List<RawEpisode> rawEpisodes = new ArrayList<>();
         JsonNode episodes = bangumi.path("episodes");
         if (!episodes.isArray()) {
-            return List.of();
+            return rawEpisodes;
         }
         for (JsonNode ep : episodes) {
             String number = ep.path("episodeNumber").asText("");
             if (!number.matches("\\d+")) {
                 continue;
-            }
-            String airDate = textField(ep, "airDate");
-            if (airDate != null && airDate.length() >= 10) {
-                try {
-                    LocalDate date = LocalDate.parse(airDate.substring(0, 10));
-                    if (date.isAfter(today)) {
-                        continue;
-                    }
-                } catch (Exception ignored) {
-                    // 日期格式异常时按已播出处理，避免丢失可补资源。
-                }
             }
             int rawNumber;
             try {
@@ -165,15 +186,48 @@ public class AutoFillMetadataService {
             }
             String episodeId = textField(ep, "episodeId");
             String episodeTitle = textField(ep, "episodeTitle");
-            rawEpisodes.add(new AutoFillEpisode(episodeId, rawNumber, 0, episodeTitle));
+            String airDate = textField(ep, "airDate");
+            rawEpisodes.add(new RawEpisode(episodeId, rawNumber, episodeTitle, airDate, parseAirDate(airDate)));
         }
-        rawEpisodes.sort(Comparator.comparingInt(AutoFillEpisode::rawNumber));
-        List<AutoFillEpisode> result = new ArrayList<>();
-        int position = 1;
-        for (AutoFillEpisode ep : rawEpisodes) {
-            result.add(new AutoFillEpisode(ep.episodeId(), ep.rawNumber(), position++, ep.title()));
+        rawEpisodes.sort(Comparator.comparingInt(RawEpisode::rawNumber));
+        return rawEpisodes;
+    }
+
+    private boolean isAiring(JsonNode bangumi) {
+        List<RawEpisode> rawEpisodes = parseRawEpisodes(bangumi);
+        if (rawEpisodes.isEmpty()) {
+            return false;
         }
-        return result;
+        int lastDatedIndex = -1;
+        for (int i = 0; i < rawEpisodes.size(); i++) {
+            String airDate = rawEpisodes.get(i).airDate();
+            if (airDate != null && airDate.length() >= 10) {
+                lastDatedIndex = i;
+            }
+        }
+        LocalDate today = LocalDate.now();
+        for (int i = 0; i < rawEpisodes.size(); i++) {
+            RawEpisode ep = rawEpisodes.get(i);
+            if (ep.date() != null && ep.date().isAfter(today)) {
+                return true;
+            }
+            if (ep.date() == null && lastDatedIndex >= 0 && i > lastDatedIndex) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private LocalDate parseAirDate(String airDate) {
+        if (airDate == null || airDate.length() < 10) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(airDate.substring(0, 10));
+        } catch (Exception ignored) {
+            // 日期格式异常时按未知处理；有明确日期的集数范围之后的空日期仍会被视为未播。
+            return null;
+        }
     }
 
     /**
@@ -368,7 +422,27 @@ public class AutoFillMetadataService {
             String type,
             List<String> aliases,
             AutoFillTargetContext context,
-            List<String> queries
+            List<String> queries,
+            boolean airing
+    ) {
+        public ResolvedTarget(
+                Long animeId,
+                String animeTitle,
+                String type,
+                List<String> aliases,
+                AutoFillTargetContext context,
+                List<String> queries
+        ) {
+            this(animeId, animeTitle, type, aliases, context, queries, false);
+        }
+    }
+
+    private record RawEpisode(
+            String episodeId,
+            int rawNumber,
+            String title,
+            String airDate,
+            LocalDate date
     ) {
     }
 }
