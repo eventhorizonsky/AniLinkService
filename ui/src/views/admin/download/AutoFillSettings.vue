@@ -830,7 +830,7 @@ onBeforeUnmount(stopDetailTimer)
 
     <v-dialog v-model="detailOpen" max-width="1280" :fullscreen="!mdAndUp" scrollable>
       <v-card>
-        <v-card-title class="d-flex flex-wrap align-center ga-2">
+        <v-card-title class="d-flex flex-wrap align-center ga-2 auto-fill-dialog-header">
           <v-icon start>mdi-television-play</v-icon>
           <span class="text-truncate auto-fill-dialog-title">
             {{ detailTarget?.animeTitle || '番剧自动补全详情' }}
@@ -852,7 +852,7 @@ onBeforeUnmount(stopDetailTimer)
           </v-btn>
           <v-btn icon="mdi-close" variant="text" size="small" @click="detailOpen = false" />
         </v-card-title>
-        <v-card-subtitle v-if="detailTarget" class="pb-2">
+        <v-card-subtitle v-if="detailTarget" class="pb-2 auto-fill-dialog-subtitle">
           <div class="d-flex flex-wrap align-center ga-3 text-caption">
             <span>已确认 {{ detailTarget.coveredEpisodes ?? 0 }} / 已播出 {{ detailTarget.totalEpisodes ?? '-' }}</span>
             <span>候选 {{ detailTarget.candidateCount ?? 0 }}（符合规则 {{ detailTarget.eligibleCandidateCount ?? 0 }}）</span>
@@ -866,13 +866,13 @@ onBeforeUnmount(stopDetailTimer)
             {{ detailTarget.lastError }}
           </v-alert>
         </v-card-subtitle>
-        <v-tabs v-model="detailTab" color="primary" density="compact">
+        <v-tabs v-model="detailTab" color="primary" density="compact" class="auto-fill-dialog-tabs">
           <v-tab value="candidates">候选 ({{ detailCandidates.length }})</v-tab>
           <v-tab value="attempts">尝试记录 ({{ detailAttempts.length }})</v-tab>
           <v-tab value="logs">详细日志 ({{ detailLogs.length }})</v-tab>
         </v-tabs>
-        <v-divider />
-        <v-card-text class="auto-fill-detail-body" style="min-height: 420px; max-height: 68vh;">
+        <v-divider class="flex-shrink-0" />
+        <v-card-text class="auto-fill-detail-body">
           <div class="d-flex flex-wrap align-center ga-2 mb-3">
             <v-btn size="small" variant="outlined" :loading="detailLoading" @click="fetchDetail(detailTargetId)">
               <v-icon start>mdi-refresh</v-icon>
@@ -1088,7 +1088,7 @@ onBeforeUnmount(stopDetailTimer)
             </v-window-item>
           </v-window>
         </v-card-text>
-        <v-card-actions>
+        <v-card-actions class="flex-shrink-0">
           <v-spacer />
           <v-btn variant="text" @click="detailOpen = false">关闭</v-btn>
         </v-card-actions>
@@ -1148,6 +1148,18 @@ onBeforeUnmount(stopDetailTimer)
   max-width: 760px;
 }
 
+.auto-fill-dialog-header,
+.auto-fill-dialog-subtitle,
+.auto-fill-dialog-tabs {
+  flex-shrink: 0;
+}
+
+.auto-fill-detail-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 @media (max-width: 959px) {
   .auto-fill-dialog-title {
     flex: 1 1 100%;
@@ -1155,8 +1167,8 @@ onBeforeUnmount(stopDetailTimer)
   }
 
   .auto-fill-detail-body {
-    min-height: 0 !important;
-    max-height: calc(100vh - 230px) !important;
+    min-height: 0;
+    max-height: none;
   }
 
   .candidate-row,
