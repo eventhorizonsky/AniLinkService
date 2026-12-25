@@ -13,3 +13,18 @@ export const sendRegisterEmailCode = (data) =>
   axios.post(`${API_BASE}/auth/send-register-email-code`, data).then((r) => r.data)
 
 export const getCurrentUser = () => axios.post(`${API_BASE}/auth/currentUser`).then((r) => r.data)
+
+export const useBangumiAvatar = () =>
+  axios.post(`${API_BASE}/user/avatar/bangumi`).then((r) => r.data)
+
+export const useQqAvatar = (qq) =>
+  axios.post(`${API_BASE}/user/avatar/qq`, { qq }).then((r) => r.data)
+
+export const uploadAvatar = (file) => {
+  const form = new FormData()
+  form.append('file', file)
+  return axios.post(`${API_BASE}/user/avatar/upload`, form).then((r) => r.data)
+}
+
+export const resetAvatar = () =>
+  axios.delete(`${API_BASE}/user/avatar`).then((r) => r.data)

@@ -1,0 +1,17 @@
+databaseChangeLog:
+  - changeSet:
+      id: v28-user-avatar
+      author: anilink
+      changes:
+        - addColumn:
+            tableName: users
+            columns:
+              - column:
+                  name: avatar_url
+                  type: VARCHAR(1024)
+              - column:
+                  name: avatar_source
+                  type: VARCHAR(20)
+              - column:
+                  name: qq_number
+                  type: VARCHAR(20)

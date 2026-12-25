@@ -2,12 +2,19 @@
 import { ref, onMounted, computed } from 'vue'
 import { askAppConfirm, showAppMessage } from '../../utils/ui-feedback'
 import { getBangumiAccountStatus, bindBangumiAccount, unbindBangumiAccount } from '../../api/bangumi'
+import { getCurrentUser, useBangumiAvatar, useQqAvatar, uploadAvatar, resetAvatar } from '../../api/auth'
+import { useAuth } from '../../composables/useAuth'
 import { BANGUMI_ACCESS_TOKEN_URL } from '../../utils/constants'
 
+const { userInfo, setUserInfo } = useAuth()
 const loading = ref(false)
 const binding = ref(false)
 const unbinding = ref(false)
 const tokenInput = ref('')
+const qqInput = ref('')
+const avatarBusy = ref(false)
+const avatarBroken = ref(false)
+const fileInput = ref(null)
 const status = ref({
   bound: false,
   tokenValid: false,
@@ -23,6 +30,115 @@ const avatar = computed(() => {
   const p = status.value.profile
   return p?.avatar?.large || p?.avatar?.medium || p?.avatar?.small || ''
 })
+
+const currentAvatar = computed(() => userInfo.value?.avatarUrl || '')
+const avatarSourceLabel = computed(() => {
+  const source = userInfo.value?.avatarSource
+  if (source === 'bangumi') return 'Bangumi 头像'
+  if (source === 'qq') return 'QQ 头像'
+  if (source === 'upload') return '自定义上传'
+  return '默认头像'
+})
+const userInitial = computed(() => (userInfo.value?.username || '用').charAt(0).toUpperCase())
+
+const refreshCurrentUser = async () => {
+  try {
+    const res = await getCurrentUser()
+    if (res?.code === 200 && res?.data) {
+      setUserInfo(res.data)
+      qqInput.value = res.data.qqNumber || ''
+    }
+  } catch (e) {
+    console.debug('获取当前用户头像信息失败:', e)
+  }
+}
+
+const applyAvatarResult = (res, fallbackMessage) => {
+  if (res?.code === 200 && res?.data) {
+    setUserInfo(res.data)
+    avatarBroken.value = false
+    if (res.data.qqNumber) qqInput.value = res.data.qqNumber
+    showAppMessage(res?.msg || fallbackMessage, 'success')
+    return true
+  }
+  showAppMessage(res?.msg || fallbackMessage || '头像设置失败', 'error')
+  return false
+}
+
+const useBangumiAvatarNow = async () => {
+  if (!status.value.bound) {
+    showAppMessage('请先绑定 Bangumi 账号', 'warning')
+    return
+  }
+  avatarBusy.value = true
+  try {
+    const res = await useBangumiAvatar()
+    applyAvatarResult(res, '已使用 Bangumi 头像')
+  } catch (e) {
+    showAppMessage(e.response?.data?.msg || '获取 Bangumi 头像失败', 'error')
+  } finally {
+    avatarBusy.value = false
+  }
+}
+
+const useQqAvatarNow = async () => {
+  const qq = qqInput.value.trim()
+  if (!/^[1-9]\d{4,11}$/.test(qq)) {
+    showAppMessage('请输入 5-12 位且不以 0 开头的 QQ 号', 'warning')
+    return
+  }
+  avatarBusy.value = true
+  try {
+    const res = await useQqAvatar(qq)
+    applyAvatarResult(res, '已使用 QQ 头像')
+  } catch (e) {
+    showAppMessage(e.response?.data?.msg || '设置 QQ 头像失败', 'error')
+  } finally {
+    avatarBusy.value = false
+  }
+}
+
+const chooseAvatarFile = () => fileInput.value?.click()
+
+const onAvatarFileChange = async (event) => {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+  if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
+    showAppMessage('仅支持 JPG、PNG、WebP、GIF 图片', 'warning')
+    return
+  }
+  if (file.size > 2 * 1024 * 1024) {
+    showAppMessage('头像图片不能超过 2MB', 'warning')
+    return
+  }
+  avatarBusy.value = true
+  try {
+    const res = await uploadAvatar(file)
+    applyAvatarResult(res, '头像上传成功')
+  } catch (e) {
+    showAppMessage(e.response?.data?.msg || '头像上传失败', 'error')
+  } finally {
+    avatarBusy.value = false
+  }
+}
+
+const resetAvatarNow = async () => {
+  const confirmed = await askAppConfirm({
+    title: '恢复默认头像',
+    message: '确定要移除当前头像并恢复为用户名首字母头像吗？'
+  })
+  if (!confirmed) return
+  avatarBusy.value = true
+  try {
+    const res = await resetAvatar()
+    applyAvatarResult(res, '已恢复默认头像')
+  } catch (e) {
+    showAppMessage(e.response?.data?.msg || '恢复默认头像失败', 'error')
+  } finally {
+    avatarBusy.value = false
+  }
+}
 
 const stateTone = computed(() => {
   if (!status.value.bound) return { label: '未绑定', color: '#6b7280' }
@@ -52,6 +168,7 @@ const bindToken = async () => {
       status.value = res.data
       tokenInput.value = ''
       showAppMessage('Bangumi 账号绑定成功', 'success')
+      await refreshCurrentUser()
     } else showAppMessage(res?.msg || '绑定失败', 'error')
   } catch (e) { showAppMessage(e.response?.data?.msg || '绑定失败', 'error') }
   finally { binding.value = false }
@@ -78,13 +195,85 @@ const unbind = async () => {
   finally { unbinding.value = false }
 }
 
-onMounted(fetchStatus)
+onMounted(() => {
+  fetchStatus()
+  refreshCurrentUser()
+})
 </script>
 
 <template>
   <div class="binding-page">
     <div class="page-head">
       <h2><i class="mdi mdi-link-variant"></i> 账号绑定</h2>
+    </div>
+
+    <div v-if="!loading" class="bind-card avatar-card">
+      <div class="bind-card-head">
+        <div class="provider">
+          <i class="mdi mdi-account-circle-outline provider-logo avatar-provider-icon"></i>
+          <div>
+            <h3>个人头像</h3>
+            <span class="provider-desc">支持 Bangumi、QQ 头像或自行上传</span>
+          </div>
+        </div>
+        <span class="state-chip avatar-source-chip">{{ avatarSourceLabel }}</span>
+      </div>
+      <div class="bind-card-body avatar-body">
+        <div class="avatar-preview">
+          <img
+            v-if="currentAvatar && !avatarBroken"
+            :src="currentAvatar"
+            alt="当前头像"
+            @error="avatarBroken = true"
+          />
+          <span v-else>{{ userInitial }}</span>
+        </div>
+        <div class="avatar-controls">
+          <div class="avatar-actions">
+            <button
+              class="btn btn-primary"
+              :disabled="avatarBusy || !status.bound"
+              @click="useBangumiAvatarNow"
+            >
+              <i class="mdi mdi-account-circle"></i> 使用 Bangumi 头像
+            </button>
+            <button class="btn btn-ghost" :disabled="avatarBusy" @click="chooseAvatarFile">
+              <i class="mdi mdi-upload-outline"></i> 上传图片
+            </button>
+            <button
+              v-if="currentAvatar"
+              class="btn btn-danger"
+              :disabled="avatarBusy"
+              @click="resetAvatarNow"
+            >
+              <i class="mdi mdi-restore"></i> 恢复默认
+            </button>
+            <input
+              ref="fileInput"
+              type="file"
+              class="avatar-file-input"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              @change="onAvatarFileChange"
+            />
+          </div>
+          <div class="qq-row">
+            <input
+              v-model="qqInput"
+              type="text"
+              inputmode="numeric"
+              maxlength="12"
+              placeholder="输入 QQ 号，自动获取 QQ 头像"
+              @keyup.enter="useQqAvatarNow"
+            />
+            <button class="btn btn-primary" :disabled="avatarBusy" @click="useQqAvatarNow">
+              <i class="mdi mdi-qqchat"></i> 使用 QQ 头像
+            </button>
+          </div>
+          <p class="avatar-hint">
+            上传支持 JPG、PNG、WebP、GIF，大小不超过 2MB；QQ 头像使用 QQ 官方头像直链，若无法显示会自动回退为用户名首字母。
+          </p>
+        </div>
+      </div>
     </div>
 
     <div v-if="loading" class="bind-skeleton"></div>
@@ -168,6 +357,32 @@ onMounted(fetchStatus)
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04), 0 6px 24px rgba(0, 0, 0, 0.05);
   overflow: hidden; max-width: 640px;
 }
+.avatar-card { margin-bottom: 18px; }
+.avatar-provider-icon {
+  display: flex; align-items: center; justify-content: center;
+  font-size: 24px; color: var(--anime-accent-red); padding: 0;
+}
+.avatar-source-chip { background: rgba(var(--al-accent-rgb), 0.12); color: var(--anime-accent-red); }
+.avatar-body { display: flex; align-items: flex-start; gap: 18px; flex-wrap: wrap; }
+.avatar-preview {
+  width: 88px; height: 88px; border-radius: 50%; flex-shrink: 0;
+  overflow: hidden; display: flex; align-items: center; justify-content: center;
+  font-size: 34px; font-weight: 700; color: var(--anime-accent-red);
+  background: linear-gradient(135deg, rgba(var(--al-accent-rgb), 0.2), rgba(var(--al-accent-brown-rgb), 0.3));
+  border: 2px solid rgba(var(--al-accent-rgb), 0.2);
+}
+.avatar-preview img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar-controls { flex: 1; min-width: 240px; display: flex; flex-direction: column; gap: 10px; }
+.avatar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.avatar-file-input { display: none; }
+.qq-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.qq-row input {
+  flex: 1; min-width: 150px; border: 1.5px solid var(--al-border-input); border-radius: 10px;
+  padding: 9px 12px; font-size: 13px; outline: none; font-family: inherit;
+  background: transparent; color: var(--anime-text-main);
+}
+.qq-row input:focus { border-color: var(--anime-accent-red); box-shadow: 0 0 0 4px rgba(var(--al-accent-rgb), 0.12); }
+.avatar-hint { margin: 0; font-size: 12px; line-height: 1.6; color: var(--anime-text-secondary); opacity: 0.9; }
 .bind-card-head {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 18px 22px; border-bottom: 1px solid var(--al-border-neutral); flex-wrap: wrap;

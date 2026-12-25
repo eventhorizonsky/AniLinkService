@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { getCurrentUser } from '../api/auth'
 import { getFollows } from '../api/follows'
@@ -22,6 +22,11 @@ const loading = ref(true)
 const stats = ref({ follows: null, history: null, danmaku: null, unread: null })
 
 const initial = computed(() => (userInfo.value?.username || '用').charAt(0).toUpperCase())
+const avatarUrl = computed(() => userInfo.value?.avatarUrl || '')
+const avatarBroken = ref(false)
+watch(avatarUrl, () => {
+  avatarBroken.value = false
+})
 const roleLabel = computed(() => {
   const roles = userInfo.value?.roleCodeList || []
   if (roles.includes('super-admin')) return '超级管理员'
@@ -82,7 +87,15 @@ onMounted(fetchStats)
     <template v-else>
       <!-- 用户卡片 -->
       <div class="user-card">
-        <div class="user-avatar">{{ initial }}</div>
+        <div class="user-avatar">
+          <img
+            v-if="avatarUrl && !avatarBroken"
+            :src="avatarUrl"
+            alt=""
+            @error="avatarBroken = true"
+          />
+          <template v-else>{{ initial }}</template>
+        </div>
         <div class="user-info">
           <div class="user-name-row">
             <h3>{{ userInfo?.username || '用户' }}</h3>
@@ -161,7 +174,9 @@ onMounted(fetchStats)
   font-size: 28px; font-weight: 700;
   border: 2px solid rgba(var(--al-accent-rgb), 0.2);
   flex-shrink: 0;
+  overflow: hidden;
 }
+.user-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .user-info { flex: 1; min-width: 200px; }
 .user-name-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .user-name-row h3 { margin: 0; font-size: 1.25rem; color: var(--anime-text-main); }

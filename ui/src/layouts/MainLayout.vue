@@ -107,7 +107,14 @@
           <!-- 用户菜单 -->
           <div class="user-menu-wrapper">
             <button class="avatar" :title="isLoggedIn ? currentUser : '登录'" @click="userMenuOpen = !userMenuOpen">
-              <template v-if="isLoggedIn">{{ avatarChar }}</template>
+              <img
+                v-if="isLoggedIn && avatarUrl && !avatarBroken"
+                :src="avatarUrl"
+                class="avatar-img"
+                alt=""
+                @error="avatarBroken = true"
+              />
+              <template v-else-if="isLoggedIn">{{ avatarChar }}</template>
               <i v-else class="mdi mdi-account"></i>
             </button>
             <div v-if="userMenuOpen" class="user-dropdown" @wheel.stop>
@@ -225,6 +232,12 @@ const navMine = [
 const avatarChar = computed(() => {
   const name = userInfo.value?.username
   return name ? name.charAt(0).toUpperCase() : '用'
+})
+
+const avatarUrl = computed(() => userInfo.value?.avatarUrl || '')
+const avatarBroken = ref(false)
+watch(avatarUrl, () => {
+  avatarBroken.value = false
 })
 
 // 获取当前用户信息
@@ -719,6 +732,13 @@ body {
 .avatar i {
   font-size: 22px;
   color: var(--anime-text-secondary);
+}
+.avatar-img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+  display: block;
 }
 
 .user-menu-wrapper {

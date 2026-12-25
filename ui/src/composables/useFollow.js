@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { showAppMessage } from '../utils/ui-feedback'
+import { showAppMessage, showAppNotice } from '../utils/ui-feedback'
 import { followStatusLabel } from '../utils/followStatus'
 import { useAuth } from './useAuth'
 import {
@@ -23,6 +23,16 @@ export function useFollow() {
   const isFollowing = ref(false)
   const followStatus = ref('watching')
   const followLoading = ref(false)
+
+  const maybeShowAutoFillNotice = async (res) => {
+    if (!res?.data?.autoFillTriggered) return false
+    await showAppNotice({
+      title: '已为你启动资源补全',
+      message: res.data.autoFillMessage || '检测到当前资源有缺漏，后台已开始自动补全缺失剧集。',
+      confirmText: '知道了'
+    })
+    return true
+  }
 
   const checkFollowStatus = async (animeId) => {
     if (!token.value || !animeId) {
@@ -63,19 +73,24 @@ export function useFollow() {
 
     followLoading.value = true
     try {
+      let noticeShown = false
       if (isFollowing.value) {
-        await apiSetFollowStatus(animeId, status)
+        const res = await apiSetFollowStatus(animeId, status)
+        noticeShown = await maybeShowAutoFillNotice(res)
       } else {
-        await createFollow({
+        const res = await createFollow({
           animeId: Number(animeId),
           animeTitle: animeData.titles?.[0]?.title || '未知',
           imageUrl: animeData.imageUrl || '',
           status
         })
+        noticeShown = await maybeShowAutoFillNotice(res)
       }
       isFollowing.value = true
       followStatus.value = status
-      showAppMessage(`已标记为「${followStatusLabel(status)}」`, 'success')
+      if (!noticeShown) {
+        showAppMessage(`已标记为「${followStatusLabel(status)}」`, 'success')
+      }
       return true
     } catch (error) {
       console.error('更新追番状态失败:', error)
@@ -103,13 +118,15 @@ export function useFollow() {
         isFollowing.value = false
         showAppMessage('已取消追番', 'success')
       } else {
-        await createFollow({
+        const res = await createFollow({
           animeId: Number(animeId),
           animeTitle: animeData?.titles?.[0]?.title || '未知',
           imageUrl: animeData?.imageUrl || ''
         })
         isFollowing.value = true
-        showAppMessage('追番成功', 'success')
+        if (!(await maybeShowAutoFillNotice(res))) {
+          showAppMessage('追番成功', 'success')
+        }
       }
     } catch (e) {
       console.error('切换追番状态失败:', e)

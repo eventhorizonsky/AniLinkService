@@ -11,8 +11,10 @@ import xyz.ezsky.anilink.model.dto.TestEmailRequest;
 import xyz.ezsky.anilink.model.dto.UpdateSiteConfigRequest;
 import xyz.ezsky.anilink.model.vo.SiteConfigVO;
 import xyz.ezsky.anilink.model.vo.ApiResponseVO;
+import xyz.ezsky.anilink.model.vo.ResourceSearchHealthVO;
 import xyz.ezsky.anilink.service.EmailService;
 import xyz.ezsky.anilink.service.ResourceDownloadService;
+import xyz.ezsky.anilink.service.ResourceSearchProxyService;
 import xyz.ezsky.anilink.service.SiteConfigService;
 import xyz.ezsky.anilink.service.bangumi.BangumiImageCacheService;
 import xyz.ezsky.anilink.service.bangumi.BangumiImagePrefetchService;
@@ -55,6 +57,9 @@ public class SiteConfigController {
 
     @Autowired
     private ResourceDownloadService resourceDownloadService;
+
+    @Autowired
+    private ResourceSearchProxyService resourceSearchProxyService;
     
     /**
      * 获取站点配置信息
@@ -73,9 +78,28 @@ public class SiteConfigController {
     @SaCheckRole("super-admin")
     @Operation(summary = "更新站点配置", description = "更新站点名称、描述、URL等配置信息")
     public ApiResponseVO<String> updateSiteConfig(@RequestBody UpdateSiteConfigRequest request) {
+        if (Boolean.TRUE.equals(request.getAutoFillEnabled())) {
+            String baseUrl = siteConfigService.getResourceNodeBaseUrl();
+            if (baseUrl == null || baseUrl.isBlank()) {
+                return ApiResponseVO.fail(400,
+                        "启用自动补全前，请先在「下载中心 → 设置」中填写资源搜索节点地址并测试连接");
+            }
+            ResourceSearchHealthVO health = resourceSearchProxyService.getHealth(true);
+            if (health == null || !health.isAvailable()) {
+                String reason = health == null || health.getMessage() == null
+                        ? "资源搜索节点连接失败" : health.getMessage();
+                return ApiResponseVO.fail(400,
+                        "资源搜索接口当前不可用，无法启用自动补全：" + reason + "。请先在「下载中心 → 设置」中修复并测试连接");
+            }
+        }
         siteConfigService.updateSiteConfig(request);
         if (request.getResourceDownloadLimitKbps() != null || request.getResourceUploadLimitKbps() != null) {
             resourceDownloadService.refreshGlobalRateLimit();
+        }
+        if (request.getResourceNodeBaseUrl() != null
+                || request.getResourceNodeProxyHost() != null
+                || request.getResourceNodeProxyPort() != null) {
+            resourceSearchProxyService.invalidateHealth();
         }
         return ApiResponseVO.success("更新成功", "站点配置已更新");
     }

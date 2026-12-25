@@ -19,6 +19,7 @@ import xyz.ezsky.anilink.model.entity.MediaFile;
 import xyz.ezsky.anilink.model.entity.MediaLibrary;
 import xyz.ezsky.anilink.model.entity.ResourceDownloadTask;
 import xyz.ezsky.anilink.model.entity.User;
+import xyz.ezsky.anilink.model.vo.ResourceSearchHealthVO;
 import xyz.ezsky.anilink.model.vo.ResourceSearchVO;
 import xyz.ezsky.anilink.repository.AnimeFollowRepository;
 import xyz.ezsky.anilink.repository.AutoFillAttemptRepository;
@@ -190,6 +191,10 @@ public class AutoFillService {
             if (!prefs.enabled()) {
                 return;
             }
+            if (!isResourceSearchReady()) {
+                log.debug("Auto-fill skipped: resource search interface is not configured or unavailable");
+                return;
+            }
             syncTargets(prefs);
             processDueTargets(prefs, force);
         }
@@ -199,6 +204,13 @@ public class AutoFillService {
      * 管理员手动触发一次（异步），用于后台“立即检查”按钮。
      */
     public void triggerNowAsync() {
+        ResourceSearchHealthVO health = resourceSearchProxyService.getHealth(true);
+        if (health == null || !health.isConfigured() || !health.isAvailable()) {
+            String reason = health == null || health.getMessage() == null
+                    ? "请先在「下载中心 → 设置」中配置资源搜索节点地址并测试连接"
+                    : health.getMessage();
+            throw new IllegalStateException("资源搜索接口不可用，无法执行自动补全：" + reason);
+        }
         executor.execute(() -> {
             try {
                 runOnce(true);
@@ -216,6 +228,7 @@ public class AutoFillService {
         result.put("libraryId", prefs.libraryId());
         result.put("minResolution", prefs.minResolution());
         result.put("checkIntervalMinutes", prefs.checkIntervalMinutes());
+        result.put("resourceSearch", resourceSearchProxyService.getHealth(false));
         List<AutoFillTarget> targets = targetRepository.findAll();
         Map<String, Long> counts = new LinkedHashMap<>();
         for (String status : List.of(AutoFillTarget.STATUS_ACTIVE, AutoFillTarget.STATUS_WAITING,
@@ -234,6 +247,57 @@ public class AutoFillService {
                 .limit(100)
                 .forEach(target -> targetViews.add(targetView(target, attemptsFor(target))));
         result.put("targets", targetViews);
+        return result;
+    }
+
+    /**
+     * 追番成功后给前端的提示快照。只有当前用户确实满足自动补全条件、资源搜索接口可用、
+     * 且该番剧仍有缺失剧集时才返回 triggered=true。
+     */
+    public Map<String, Object> getFollowAutoFillHint(Long userId, Long animeId, String status) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("triggered", false);
+        if (userId == null || animeId == null || status == null || !ACTIVE_FOLLOW_STATUSES.contains(status)) {
+            return result;
+        }
+        AutoFillPreferences prefs = siteConfigService.getAutoFillPreferences();
+        if (!prefs.enabled() || !isResourceSearchReady() || !isEligible(userId, prefs)) {
+            return result;
+        }
+        AutoFillTarget target = targetRepository.findByAnimeIdOrderByIdAsc(animeId).stream()
+                .filter(item -> !AutoFillTarget.STATUS_IGNORED.equals(item.getStatus()))
+                .findFirst().orElse(null);
+        if (target == null && resolveLibraryId(prefs) == null) {
+            return result;
+        }
+        AutoFillMetadataService.ResolvedTarget resolved = metadataService.resolve(
+                animeId,
+                target == null ? null : target.getBangumiSubjectId(),
+                target == null ? null : target.getAnimeTitle());
+        if (resolved == null) {
+            return result;
+        }
+        if (prefs.excludeAiring() && resolved.airing()) {
+            return result;
+        }
+        List<AutoFillEpisode> episodes = resolved.context().episodes();
+        if (episodes.isEmpty()) {
+            return result;
+        }
+        Set<Integer> covered = computeCoverage(animeId, resolved);
+        Set<Integer> missing = computeMissing(episodes, covered);
+        if (missing.isEmpty()) {
+            return result;
+        }
+        String title = resolved.animeTitle() == null || resolved.animeTitle().isBlank()
+                ? String.valueOf(animeId) : resolved.animeTitle();
+        result.put("triggered", true);
+        result.put("coveredEpisodes", covered.size());
+        result.put("totalEpisodes", episodes.size());
+        result.put("missingEpisodes", missing.size());
+        result.put("message", String.format(
+                "检测到《%s》当前资源有缺漏（已确认 %d / %d 集）。后台已开始为你自动补全缺失剧集，补齐后会按媒体库匹配结果确认。",
+                title, covered.size(), episodes.size()));
         return result;
     }
 
@@ -928,6 +992,11 @@ public class AutoFillService {
         return libraries.isEmpty() ? null : libraries.get(0).getId();
     }
 
+    private boolean isResourceSearchReady() {
+        ResourceSearchHealthVO health = resourceSearchProxyService.getHealth(false);
+        return health != null && health.isConfigured() && health.isAvailable();
+    }
+
     private void processDueTargets(AutoFillPreferences prefs, boolean force) {
         LocalDateTime now = LocalDateTime.now();
         List<AutoFillTarget> targets = targetRepository.findByStatusIn(List.of(
@@ -1305,8 +1374,12 @@ public class AutoFillService {
     }
 
     private Set<Integer> computeCoverage(AutoFillTarget target, AutoFillMetadataService.ResolvedTarget resolved) {
+        return computeCoverage(target == null ? null : target.getAnimeId(), resolved);
+    }
+
+    private Set<Integer> computeCoverage(Long animeId, AutoFillMetadataService.ResolvedTarget resolved) {
         Set<Integer> covered = new LinkedHashSet<>();
-        if (target.getAnimeId() == null || resolved.context().episodes().isEmpty()) {
+        if (animeId == null || resolved.context().episodes().isEmpty()) {
             return covered;
         }
         Map<String, Integer> byEpisodeId = new HashMap<>();
@@ -1316,7 +1389,7 @@ public class AutoFillService {
             }
         }
         List<MediaFile> files = mediaFileRepository.findByAnimeId(
-                target.getAnimeId(), PageRequest.of(0, 1000, Sort.by(Sort.Direction.ASC, "id"))).getContent();
+                animeId, PageRequest.of(0, 1000, Sort.by(Sort.Direction.ASC, "id"))).getContent();
         for (MediaFile file : files) {
             if (file.getMatchStatus() != MatchStatus.MATCHED || file.getEpisodeId() == null) {
                 continue;

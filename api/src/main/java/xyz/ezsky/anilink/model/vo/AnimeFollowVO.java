@@ -47,6 +47,16 @@ public class AnimeFollowVO {
      */
     private Integer unreadEpisodeCount;
 
+    /**
+     * 本次追番是否已触发后台自动补全（仅追番/更新状态响应中返回）。
+     */
+    private Boolean autoFillTriggered;
+
+    /**
+     * 自动补全触发后的提示文案（仅 autoFillTriggered=true 时返回）。
+     */
+    private String autoFillMessage;
+
     private LocalDateTime followAt;
     
     private LocalDateTime updatedAt;

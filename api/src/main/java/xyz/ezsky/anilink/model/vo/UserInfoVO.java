@@ -53,4 +53,19 @@ public class UserInfoVO {
      * 已绑定的 Bangumi 昵称
      */
     private String bangumiNickname;
+
+    /**
+     * 当前头像地址（Bangumi/QQ 外链或本站上传头像）
+     */
+    private String avatarUrl;
+
+    /**
+     * 头像来源：bangumi / qq / upload
+     */
+    private String avatarSource;
+
+    /**
+     * 已配置的 QQ 号
+     */
+    private String qqNumber;
 }

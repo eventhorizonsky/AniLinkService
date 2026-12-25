@@ -84,7 +84,9 @@ public class AnimeFollowService {
         // 异步同步到 Bangumi
         bangumiSyncService.syncFollowStatusToBangumi(userId, dto.getAnimeId(),
                 dto.getStatus() != null ? dto.getStatus() : "wish");
-        return convertToVO(saved);
+        AnimeFollowVO vo = convertToVO(saved);
+        applyAutoFillHint(vo, userId, saved.getAnimeId(), saved.getStatus());
+        return vo;
     }
     
     /**
@@ -216,7 +218,9 @@ public class AnimeFollowService {
             autoFillService.onFollowChanged(userId, animeId);
             // 异步同步到 Bangumi
             bangumiSyncService.syncFollowStatusToBangumi(userId, animeId, status);
-            return convertToVO(saved);
+            AnimeFollowVO vo = convertToVO(saved);
+            applyAutoFillHint(vo, userId, animeId, status);
+            return vo;
         }
         return null;
     }
@@ -357,5 +361,24 @@ public class AnimeFollowService {
         // DB 只存上游原始封面地址；下发时按当前 Bangumi 图片方案映射
         vo.setImageUrl(bangumiImageUrlService.toClientUrl(follow.getImageUrl()));
         return vo;
+    }
+
+    private void applyAutoFillHint(AnimeFollowVO vo, Long userId, Long animeId, String status) {
+        if (vo == null) {
+            return;
+        }
+        try {
+            Map<String, Object> hint = autoFillService.getFollowAutoFillHint(userId, animeId, status);
+            if (hint != null && Boolean.TRUE.equals(hint.get("triggered"))) {
+                vo.setAutoFillTriggered(true);
+                vo.setAutoFillMessage(hint.get("message") == null ? null : String.valueOf(hint.get("message")));
+            } else {
+                vo.setAutoFillTriggered(false);
+            }
+        } catch (Exception e) {
+            // 提示属于追番成功后的增强信息，失败不能影响追番本身。
+            log.warn("Failed to build auto-fill follow hint for user {} anime {}: {}", userId, animeId, e.getMessage());
+            vo.setAutoFillTriggered(false);
+        }
     }
 }

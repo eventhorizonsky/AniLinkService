@@ -62,6 +62,26 @@ public class MessageService {
         log.info("Created message for user {} with type {}", userId, type);
         return messageVO;
     }
+
+    /**
+     * 创建剧集更新消息，并按「用户 + 番剧 + 剧集」去重。
+     *
+     * <p>同一集可能有多个资源陆续入库，扫描/匹配回调也会重复触发；
+     * 已有该剧集的更新消息时直接跳过，不再写入消息表，也不再发送外部通知。</p>
+     */
+    @Transactional
+    public MessageVO createEpisodeUpdateMessageIfAbsent(Long userId, String title, String content,
+                                                        Long animeId, String animeTitle, Long videoId,
+                                                        String episodeId) {
+        if (episodeId != null && !episodeId.isBlank()
+                && messageRepository.existsByUserIdAndTypeAndAnimeIdAndEpisodeId(
+                        userId, "episode_update", animeId, episodeId)) {
+            log.debug("Skip duplicated episode update message: userId={}, animeId={}, episodeId={}",
+                    userId, animeId, episodeId);
+            return null;
+        }
+        return createMessage(userId, "episode_update", title, content, animeId, animeTitle, videoId, episodeId);
+    }
     
     /**
      * 获取用户的消息列表（分页）
@@ -207,10 +227,10 @@ public class MessageService {
     @Transactional
     public void notifyNewEpisode(Long userId, Long animeId, String animeTitle, Long videoId, String episodeName) {
         // 创建新剧集更新消息
-        MessageVO message = createMessage(userId, "episode_update", 
+        createEpisodeUpdateMessageIfAbsent(userId,
             "新剧集更新通知", 
             String.format("《%s》有新剧集发布: %s", animeTitle, episodeName),
-            animeId, animeTitle, videoId, null);
+            animeId, animeTitle, videoId, episodeName);
         log.info("Sent episode update notification to user {} for anime {}", userId, animeId);
     }
     

@@ -328,7 +328,16 @@ public class BangumiController {
         Long bangumiUserId = profile.path("id").isIntegralNumber() ? profile.path("id").asLong() : null;
         String username = profile.path("username").asText(null);
         String nickname = profile.path("nickname").asText(null);
-        userService.bindBangumiAccount(userId, accessToken, bangumiUserId, username, nickname);
+        JsonNode avatar = profile.path("avatar");
+        String avatarUrl = null;
+        for (String field : new String[]{"large", "medium", "small"}) {
+            String value = avatar.path(field).asText(null);
+            if (StringUtils.hasText(value)) {
+                avatarUrl = value;
+                break;
+            }
+        }
+        userService.bindBangumiAccount(userId, accessToken, bangumiUserId, username, nickname, avatarUrl);
     }
 
     private BangumiBindingStatusVO buildBindingStatusVO(JsonNode profile, boolean tokenValid, boolean tokenExpired, String message)

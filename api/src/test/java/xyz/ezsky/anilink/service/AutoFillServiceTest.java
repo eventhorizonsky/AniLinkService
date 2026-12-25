@@ -9,6 +9,7 @@ import xyz.ezsky.anilink.model.entity.AutoFillCandidate;
 import xyz.ezsky.anilink.model.entity.AutoFillTarget;
 import xyz.ezsky.anilink.model.entity.MediaLibrary;
 import xyz.ezsky.anilink.model.entity.User;
+import xyz.ezsky.anilink.model.vo.ResourceSearchHealthVO;
 import xyz.ezsky.anilink.model.vo.ResourceSearchVO;
 import xyz.ezsky.anilink.repository.AnimeFollowRepository;
 import xyz.ezsky.anilink.repository.AutoFillAttemptRepository;
@@ -55,6 +56,8 @@ class AutoFillServiceTest {
         RoleInterfaceImpl roleInterface = mock(RoleInterfaceImpl.class);
         AutoFillMetadataService metadataService = mock(AutoFillMetadataService.class);
         ResourceSearchProxyService searchService = mock(ResourceSearchProxyService.class);
+        when(searchService.getHealth(false)).thenReturn(ResourceSearchHealthVO.builder()
+                .configured(true).available(true).message("ok").build());
         ResourceDownloadService downloadService = mock(ResourceDownloadService.class);
         ResourceDownloadTaskRepository downloadTaskRepository = mock(ResourceDownloadTaskRepository.class);
         MediaFileRepository mediaFileRepository = mock(MediaFileRepository.class);
@@ -163,6 +166,8 @@ class AutoFillServiceTest {
         RoleInterfaceImpl roleInterface = mock(RoleInterfaceImpl.class);
         AutoFillMetadataService metadataService = mock(AutoFillMetadataService.class);
         ResourceSearchProxyService searchService = mock(ResourceSearchProxyService.class);
+        when(searchService.getHealth(false)).thenReturn(ResourceSearchHealthVO.builder()
+                .configured(true).available(true).message("ok").build());
         ResourceDownloadService downloadService = mock(ResourceDownloadService.class);
         ResourceDownloadTaskRepository downloadTaskRepository = mock(ResourceDownloadTaskRepository.class);
         MediaFileRepository mediaFileRepository = mock(MediaFileRepository.class);
@@ -276,6 +281,8 @@ class AutoFillServiceTest {
         RoleInterfaceImpl roleInterface = mock(RoleInterfaceImpl.class);
         AutoFillMetadataService metadataService = mock(AutoFillMetadataService.class);
         ResourceSearchProxyService searchService = mock(ResourceSearchProxyService.class);
+        when(searchService.getHealth(false)).thenReturn(ResourceSearchHealthVO.builder()
+                .configured(true).available(true).message("ok").build());
         ResourceDownloadService downloadService = mock(ResourceDownloadService.class);
         ResourceDownloadTaskRepository downloadTaskRepository = mock(ResourceDownloadTaskRepository.class);
         MediaFileRepository mediaFileRepository = mock(MediaFileRepository.class);
@@ -333,6 +340,8 @@ class AutoFillServiceTest {
         RoleInterfaceImpl roleInterface = mock(RoleInterfaceImpl.class);
         AutoFillMetadataService metadataService = mock(AutoFillMetadataService.class);
         ResourceSearchProxyService searchService = mock(ResourceSearchProxyService.class);
+        when(searchService.getHealth(false)).thenReturn(ResourceSearchHealthVO.builder()
+                .configured(true).available(true).message("ok").build());
         ResourceDownloadService downloadService = mock(ResourceDownloadService.class);
         ResourceDownloadTaskRepository downloadTaskRepository = mock(ResourceDownloadTaskRepository.class);
         MediaFileRepository mediaFileRepository = mock(MediaFileRepository.class);

@@ -13,6 +13,24 @@ export function showAppMessage(message, color = 'info') {
   )
 }
 
+/**
+ * 全局提示弹窗（只有一个“知道了”按钮），用于需要用户明确阅读的增强提示。
+ */
+export function showAppNotice({
+  title = '提示',
+  message = '',
+  confirmText = '知道了',
+  color = 'primary'
+} = {}) {
+  return askAppConfirm({
+    title,
+    message,
+    confirmText,
+    cancelText: null,
+    color
+  })
+}
+
 export function showSessionExpiredDialog(message = '登录状态已过期，请重新登录。') {
   window.dispatchEvent(
     new CustomEvent(APP_SESSION_EXPIRED_EVENT, {

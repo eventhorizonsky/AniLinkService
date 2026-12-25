@@ -197,12 +197,25 @@ public class UserService {
 
     @Transactional
     public void bindBangumiAccount(Long userId, String accessToken, Long bangumiUserId, String bangumiUsername, String bangumiNickname) {
+        bindBangumiAccount(userId, accessToken, bangumiUserId, bangumiUsername, bangumiNickname, null);
+    }
+
+    @Transactional
+    public void bindBangumiAccount(Long userId, String accessToken, Long bangumiUserId, String bangumiUsername,
+                                   String bangumiNickname, String bangumiAvatarUrl) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new RuntimeException("用户不存在"));
         user.setBangumiAccessToken(accessToken);
         user.setBangumiUserId(bangumiUserId);
         user.setBangumiUsername(bangumiUsername);
         user.setBangumiNickname(bangumiNickname);
+        // 未自定义头像时，自动跟随绑定的 Bangumi 头像；用户手动上传或使用 QQ 头像后不覆盖。
+        if (bangumiAvatarUrl != null && !bangumiAvatarUrl.isBlank()
+                && (user.getAvatarSource() == null || user.getAvatarSource().isBlank()
+                || "bangumi".equals(user.getAvatarSource()))) {
+            user.setAvatarUrl(bangumiAvatarUrl);
+            user.setAvatarSource("bangumi");
+        }
         userRepository.save(user);
     }
 
@@ -239,6 +252,9 @@ public class UserService {
         userInfoVO.setBangumiBound(user.getBangumiAccessToken() != null && !user.getBangumiAccessToken().isBlank());
         userInfoVO.setBangumiUsername(user.getBangumiUsername());
         userInfoVO.setBangumiNickname(user.getBangumiNickname());
+        userInfoVO.setAvatarUrl(user.getAvatarUrl());
+        userInfoVO.setAvatarSource(user.getAvatarSource());
+        userInfoVO.setQqNumber(user.getQqNumber());
 
         return userInfoVO;
     }
@@ -437,4 +453,3 @@ public class UserService {
         throw new RuntimeException("生成 MCP API Key 失败，请重试");
     }
 }
-

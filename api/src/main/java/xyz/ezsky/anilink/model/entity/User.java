@@ -47,6 +47,24 @@ public class User {
 
     @Column(name = "bangumi_user_id")
     private Long bangumiUserId;
+
+    /**
+     * 当前头像地址：外部 URL（Bangumi/QQ）或本站上传头像端点。
+     */
+    @Column(name = "avatar_url", length = 1024)
+    private String avatarUrl;
+
+    /**
+     * 头像来源：bangumi / qq / upload；为空表示使用用户名首字母。
+     */
+    @Column(name = "avatar_source", length = 20)
+    private String avatarSource;
+
+    /**
+     * 用户配置的 QQ 号，用于生成 QQ 头像直链。
+     */
+    @Column(name = "qq_number", length = 20)
+    private String qqNumber;
     
     @Column(name = "is_active", nullable = false)
     private Boolean isActive = true;

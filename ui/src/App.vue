@@ -55,7 +55,9 @@
           :class="{ 'is-stacked': confirmDialog.actions.length > 0 }"
         >
           <v-spacer v-if="!confirmDialog.actions.length" />
-          <v-btn variant="text" @click="handleConfirmCancel">{{ confirmDialog.cancelText }}</v-btn>
+          <v-btn v-if="confirmDialog.cancelText !== null" variant="text" @click="handleConfirmCancel">
+            {{ confirmDialog.cancelText }}
+          </v-btn>
           <v-btn
             v-for="a in confirmDialog.actions"
             :key="a.value"
@@ -141,7 +143,7 @@ onMounted(async () => {
       title: detail.title || '请确认',
       message: detail.message || '确认执行该操作吗？',
       confirmText: detail.confirmText || '确定',
-      cancelText: detail.cancelText || '取消',
+      cancelText: detail.cancelText === null ? null : (detail.cancelText || '取消'),
       color: detail.color || 'primary',
       links: Array.isArray(detail.links) ? detail.links : [],
       actions: Array.isArray(detail.actions) ? detail.actions : [],

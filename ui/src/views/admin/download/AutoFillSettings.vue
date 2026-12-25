@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
 import { showAppMessage } from '../../../utils/ui-feedback'
 import { formatBytes, formatDateTime } from '../../../utils/format'
@@ -17,6 +17,7 @@ import {
 } from '../../../api/download'
 
 const { mdAndUp } = useDisplay()
+const navigateTo = inject('navigateTo', null)
 
 const loading = ref(false)
 const saving = ref(false)
@@ -24,6 +25,24 @@ const running = ref(false)
 const statusLoading = ref(false)
 const libraries = ref([])
 const status = ref(null)
+
+const resourceSearchReady = computed(() => {
+  const health = status.value?.resourceSearch
+  return !!(health?.configured && health?.available)
+})
+const resourceSearchMessage = computed(() => {
+  const health = status.value?.resourceSearch
+  if (!health) return '正在检测资源搜索接口…'
+  if (!health.configured) return '尚未配置资源搜索节点地址，自动补全无法检索候选资源。'
+  if (!health.available) return health.message || '资源搜索节点当前不可用，自动补全已暂停检索。'
+  return health.message || '资源搜索接口连接正常'
+})
+
+const goResourceSettings = () => {
+  if (typeof navigateTo === 'function') {
+    navigateTo('settings')
+  }
+}
 
 const detailOpen = ref(false)
 const detailLoading = ref(false)
@@ -187,6 +206,27 @@ const splitList = (value) =>
 const formatEpisodes = (positions) => {
   if (!Array.isArray(positions) || positions.length === 0) return '无'
   return positions.map((position) => `第${position}集`).join('、')
+}
+
+const displayAttempt = (target) => target?.latestAttempt || target?.activeAttempt || null
+
+const attemptPercent = (attempt) => {
+  const value = Number(attempt?.progressPercent ?? attempt?.downloadTask?.progressPercent ?? 0)
+  if (!Number.isFinite(value)) return 0
+  return Math.max(0, Math.min(100, Math.round(value)))
+}
+
+const attemptDownloadedBytes = (attempt) => attempt?.downloadedBytes ?? attempt?.downloadTask?.downloadedBytes
+const attemptTotalBytes = (attempt) => attempt?.totalBytes ?? attempt?.downloadTask?.totalBytes
+const attemptSpeedText = (attempt) => attempt?.speedText || attempt?.downloadTask?.speedText || ''
+const attemptProgressAt = (attempt) => attempt?.progressUpdatedAt || attempt?.downloadTask?.updatedAt || null
+
+const formatAttemptProgress = (attempt) => {
+  const percent = attemptPercent(attempt)
+  const downloaded = formatBytes(attemptDownloadedBytes(attempt), '0 B')
+  const total = formatBytes(attemptTotalBytes(attempt), '-')
+  const speed = attemptSpeedText(attempt)
+  return `${percent}% · ${downloaded} / ${total}${speed ? ` · ${speed}` : ''}`
 }
 
 const formatSubtitleMeta = (candidate) => {
@@ -414,6 +454,10 @@ const fetchConfig = async () => {
 }
 
 const saveConfig = async () => {
+  if (form.value.autoFillEnabled && !resourceSearchReady.value) {
+    showAppMessage('请先在「设置」中配置并测试可用的资源搜索接口，再启用自动补全', 'warning')
+    return
+  }
   saving.value = true
   try {
     const payload = {
@@ -487,14 +531,37 @@ onBeforeUnmount(stopDetailTimer)
           下载完成仍以媒体库扫描和弹弹匹配结果确认；下载失败或停滞会更换候选。本期使用确定性规则，不包含 LLM 决策。
         </v-alert>
 
+        <v-alert v-if="status && !resourceSearchReady" type="warning" variant="tonal" class="mb-4">
+          <div class="font-weight-medium mb-1">自动补全依赖可用的资源搜索接口</div>
+          <div class="text-body-2">{{ resourceSearchMessage }}</div>
+          <div class="text-caption mt-1">
+            请先在「下载中心 → 设置」填写资源搜索节点地址并测试连接；接口未配置或不可用时，自动补全不会创建目标或启动新的检索。
+          </div>
+          <v-btn
+            v-if="typeof navigateTo === 'function'"
+            class="mt-2"
+            size="small"
+            color="warning"
+            variant="tonal"
+            @click="goResourceSettings"
+          >
+            <v-icon start>mdi-tune-variant</v-icon>
+            前往配置资源搜索
+          </v-btn>
+        </v-alert>
+        <v-alert v-else-if="status?.resourceSearch?.available" type="success" variant="tonal" density="compact" class="mb-4">
+          资源搜索接口连接正常{{ status.resourceSearch.latencyMs != null ? `（${status.resourceSearch.latencyMs}ms）` : '' }}
+        </v-alert>
+
         <v-form :disabled="loading">
           <v-switch
             v-model="form.autoFillEnabled"
             label="启用自动补全追番"
             color="primary"
             inset
+            :disabled="!resourceSearchReady && !form.autoFillEnabled"
             class="mb-4"
-            hint="关闭后不会创建新的自动补全目标，也不会启动新的候选下载"
+            hint="关闭后不会创建新的自动补全目标，也不会启动新的候选下载；启用前必须保证资源搜索接口可用"
             persistent-hint
           />
 
@@ -768,6 +835,20 @@ onBeforeUnmount(stopDetailTimer)
                     </v-chip>
                     <span>{{ target.latestAttempt.subgroupName || '-' }}</span>
                   </div>
+                  <div v-if="displayAttempt(target)" class="mt-1" style="min-width: 180px;">
+                    <v-progress-linear
+                      :model-value="attemptPercent(displayAttempt(target))"
+                      :color="attemptStatusColor(displayAttempt(target).status)"
+                      height="5"
+                      rounded
+                    />
+                    <div class="text-caption text-medium-emphasis mt-1">
+                      {{ formatAttemptProgress(displayAttempt(target)) }}
+                    </div>
+                    <div v-if="attemptProgressAt(displayAttempt(target))" class="text-caption text-medium-emphasis">
+                      进度更新 {{ formatDateTime(attemptProgressAt(displayAttempt(target)), '-') }}
+                    </div>
+                  </div>
                 </template>
                 <span v-else class="text-medium-emphasis">-</span>
               </td>
@@ -806,6 +887,20 @@ onBeforeUnmount(stopDetailTimer)
                   </div>
                   <div v-if="target.latestAttempt" class="text-caption text-medium-emphasis mt-1" style="word-break: break-word;">
                     最近：{{ target.latestAttempt.title }}
+                  </div>
+                  <div v-if="displayAttempt(target)" class="mt-2">
+                    <v-progress-linear
+                      :model-value="attemptPercent(displayAttempt(target))"
+                      :color="attemptStatusColor(displayAttempt(target).status)"
+                      height="6"
+                      rounded
+                    />
+                    <div class="text-caption text-medium-emphasis mt-1">
+                      {{ formatAttemptProgress(displayAttempt(target)) }}
+                    </div>
+                    <div v-if="attemptProgressAt(displayAttempt(target))" class="text-caption text-medium-emphasis">
+                      进度更新 {{ formatDateTime(attemptProgressAt(displayAttempt(target)), '-') }}
+                    </div>
                   </div>
                   <div v-if="target.lastError" class="text-caption text-error mt-1" style="word-break: break-word;">
                     {{ target.lastError }}
@@ -1040,6 +1135,25 @@ onBeforeUnmount(stopDetailTimer)
                           </div>
                           <div v-if="attempt.downloadTask.errorMessage" class="text-caption text-error mt-1">
                             {{ attempt.downloadTask.errorMessage }}
+                          </div>
+                        </div>
+                        <div v-else-if="attempt.progressPercent != null || attempt.downloadedBytes != null" class="auto-task-box mt-2">
+                          <div class="d-flex flex-wrap align-center ga-2 text-caption">
+                            <span class="font-weight-medium">历史下载进度</span>
+                            <v-chip :color="attemptStatusColor(attempt.status)" size="x-small" variant="tonal">
+                              {{ attemptStatusLabel(attempt.status) }}
+                            </v-chip>
+                            <span>{{ formatAttemptProgress(attempt) }}</span>
+                          </div>
+                          <v-progress-linear
+                            :model-value="attemptPercent(attempt)"
+                            :color="attemptStatusColor(attempt.status)"
+                            height="5"
+                            rounded
+                            class="mt-2"
+                          />
+                          <div v-if="attemptProgressAt(attempt)" class="text-caption text-medium-emphasis mt-1">
+                            进度更新 {{ formatDateTime(attemptProgressAt(attempt), '-') }}
                           </div>
                         </div>
                         <div class="text-caption text-medium-emphasis mt-1">
