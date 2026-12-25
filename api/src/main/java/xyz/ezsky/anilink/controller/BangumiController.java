@@ -282,15 +282,18 @@ public class BangumiController {
 
     @SaCheckLogin
     @PostMapping("/sync/episode-watched")
-    @Operation(summary = "同步单集已看状态到 Bangumi", description = "将当前用户已看完的剧集标记为 Bangumi '看过'。异步执行，即发即忘。")
-    public ApiResponseVO<String> syncEpisodeWatched(
+    @Operation(summary = "同步单集已看状态到 Bangumi", description = "将当前用户已看完的剧集标记为 Bangumi '看过'，等待 Bangumi 返回结果后再响应。")
+    public ApiResponseVO<Map<String, Object>> syncEpisodeWatched(
             @Parameter(description = "本地番剧 ID（弹弹 animeId）", required = true)
             @RequestParam Long animeId,
             @Parameter(description = "集数（如 \"5\"）", required = true)
             @RequestParam String episodeNumber) {
         Long userId = Long.valueOf(StpUtil.getLoginId().toString());
-        bangumiSyncService.syncEpisodeWatchedToBangumi(userId, animeId, episodeNumber);
-        return ApiResponseVO.success("ok");
+        Map<String, Object> result = bangumiSyncService.syncEpisodeWatchedToBangumi(userId, animeId, episodeNumber);
+        if (!Boolean.TRUE.equals(result.get("success"))) {
+            return ApiResponseVO.fail(502, String.valueOf(result.getOrDefault("message", "Bangumi 同步失败")));
+        }
+        return ApiResponseVO.success(result, "已同步到 Bangumi");
     }
 
     @SaCheckLogin

@@ -196,6 +196,19 @@ public class AnimeFollowService {
         Optional<AnimeFollow> follow = animeFollowRepository.findByUserIdAndAnimeId(userId, animeId);
         return follow.map(this::convertToVO).orElse(null);
     }
+
+    /**
+     * 按 Bangumi subjectId 查询追番详情，供仅关联 Bangumi、没有本地 animeId 的详情页使用。
+     */
+    public AnimeFollowVO getFollowDetailByBangumiSubject(Long userId, Long bangumiSubjectId) {
+        if (bangumiSubjectId == null) {
+            return null;
+        }
+        return animeFollowRepository
+                .findFirstByUserIdAndBangumiSubjectIdOrderByUpdatedAtDesc(userId, bangumiSubjectId)
+                .map(this::convertToVO)
+                .orElse(null);
+    }
     
     /**
      * 检查用户是否追番过某个番剧

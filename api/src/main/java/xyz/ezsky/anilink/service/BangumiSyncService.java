@@ -81,6 +81,26 @@ public class BangumiSyncService {
      */
     private final ConcurrentHashMap<String, CachedEpisodeId> episodeIdCache = new ConcurrentHashMap<>();
 
+    /**
+     * 条目本篇剧集 ID -> 1-based 位置映射缓存。key = subjectId，缓存 1 小时。
+     * legacy 进度接口和 v0 剧集收藏接口都复用这份映射，避免每次查询都重新拉剧集表。
+     */
+    private final ConcurrentHashMap<Long, CachedEpisodeList> episodeListCache = new ConcurrentHashMap<>();
+
+    private static class CachedEpisodeList {
+        final Map<Long, String> idToNumber;
+        final long createdAt;
+
+        CachedEpisodeList(Map<Long, String> idToNumber, long createdAt) {
+            this.idToNumber = idToNumber;
+            this.createdAt = createdAt;
+        }
+
+        boolean isExpired() {
+            return System.currentTimeMillis() - createdAt > 3600_000;
+        }
+    }
+
     private static class CachedEpisodeId {
         final Long episodeId;
         final double sort;
@@ -138,6 +158,59 @@ public class BangumiSyncService {
         result.put("subjectId", subjectId);
 
         try {
+            // 0. 优先使用官方客户端同款的 legacy 收视进度接口（一次请求返回精确的已看集数）。
+            //    已绑定用户本来就持有 access token，经已配置代理访问通常 0.5~1 秒返回。
+            Optional<User> userOpt = userService.findById(userId);
+            String username = userOpt.map(User::getBangumiUsername).orElse(null);
+            if (StringUtils.hasText(username)) {
+                ResponseEntity<String> legacy = bangumiApiService.getUserProgressLegacy(
+                        username, subjectId, accessToken);
+                if (legacy.getStatusCode().is2xxSuccessful() && StringUtils.hasText(legacy.getBody())) {
+                    JsonNode legacyRoot = objectMapper.readTree(legacy.getBody());
+                    JsonNode progress = null;
+                    if (legacyRoot.isArray()) {
+                        for (JsonNode item : legacyRoot) {
+                            if (item.path("subject_id").asLong(-1) == subjectId) {
+                                progress = item;
+                                break;
+                            }
+                        }
+                    } else if (legacyRoot.isObject()) {
+                        progress = legacyRoot;
+                    }
+                    JsonNode eps = progress == null ? null : progress.get("eps");
+                    if (eps != null && eps.isArray()) {
+                        Set<Long> legacyWatchedIds = new HashSet<>();
+                        for (JsonNode ep : eps) {
+                            JsonNode status = ep.path("status");
+                            int statusId = status.path("id").asInt(-1);
+                            String urlName = status.path("url_name").asText("");
+                            String cnName = status.path("cn_name").asText("");
+                            boolean watched = statusId == EPISODE_TYPE_WATCHED
+                                    || "watched".equalsIgnoreCase(urlName)
+                                    || "看过".equals(cnName);
+                            long episodeId = ep.path("id").asLong(-1);
+                            if (watched && episodeId > 0) {
+                                legacyWatchedIds.add(episodeId);
+                            }
+                        }
+                        Map<Long, String> idToNumber = getEpisodeIdToNumberMap(subjectId);
+                        if (idToNumber != null) {
+                            List<String> watchedNumbers = legacyWatchedIds.stream()
+                                    .map(idToNumber::get)
+                                    .filter(Objects::nonNull)
+                                    .sorted(Comparator.comparingInt(Integer::parseInt))
+                                    .collect(Collectors.toList());
+                            result.put("available", true);
+                            result.put("watched", watchedNumbers);
+                            result.put("total", watchedNumbers.size());
+                            result.put("source", "legacy-progress");
+                            return result;
+                        }
+                    }
+                }
+            }
+
             // 1. 分页拉取用户剧集收藏，收集"看过"(type=2) 的剧集 ID
             Set<Long> watchedEpisodeIds = new HashSet<>();
             int offset = 0;
@@ -189,25 +262,10 @@ public class BangumiSyncService {
             }
 
             // 2. 拉取本篇剧集列表（按 sort 排序），建立 epId -> 集数(位置) 映射
-            ResponseEntity<String> epResp = bangumiApiService.getEpisodes(subjectId, 0, 200, 0);
-            if (!epResp.getStatusCode().is2xxSuccessful() || !StringUtils.hasText(epResp.getBody())) {
+            Map<Long, String> idToNumber = getEpisodeIdToNumberMap(subjectId);
+            if (idToNumber == null) {
                 result.put("message", "获取 Bangumi 剧集列表失败");
                 return result;
-            }
-            JsonNode epRoot = objectMapper.readTree(epResp.getBody());
-            JsonNode epData = epRoot.get("data");
-            List<JsonNode> eps = new ArrayList<>();
-            if (epData != null && epData.isArray()) {
-                epData.forEach(eps::add);
-            }
-            eps.sort(Comparator.comparingDouble(e -> e.path("sort").asDouble(0)));
-
-            Map<Long, String> idToNumber = new HashMap<>();
-            for (int i = 0; i < eps.size(); i++) {
-                long epId = eps.get(i).path("id").asLong(-1);
-                if (epId > 0) {
-                    idToNumber.put(epId, String.valueOf(i + 1));
-                }
             }
 
             List<String> watchedNumbers = watchedEpisodeIds.stream()
@@ -322,6 +380,53 @@ public class BangumiSyncService {
      * Some subjects keep a global sort numbering across seasons (e.g. Re:Zero
      * S4E1 has sort=47) while dandan restarts episodeNumber at 1.
      */
+    /**
+     * 获取条目的「Bangumi 剧集 ID -> 正片 1-based 位置」映射（按 episodes 数组的 sort 排序）。
+     * 缓存 1 小时；同时预热 {@link #episodeIdCache}，让单集同步映射也命中缓存。
+     */
+    private Map<Long, String> getEpisodeIdToNumberMap(Long subjectId) {
+        CachedEpisodeList cachedList = episodeListCache.get(subjectId);
+        if (cachedList != null && !cachedList.isExpired()) {
+            return cachedList.idToNumber;
+        }
+        try {
+            ResponseEntity<String> response = bangumiApiService.getEpisodes(subjectId, 0, 200, 0);
+            if (!response.getStatusCode().is2xxSuccessful() || !StringUtils.hasText(response.getBody())) {
+                log.warn("Bangumi getEpisodes failed: HTTP {} for subjectId={}",
+                        response.getStatusCode().value(), subjectId);
+                return null;
+            }
+            JsonNode root = objectMapper.readTree(response.getBody());
+            JsonNode data = root.get("data");
+            if (data == null || !data.isArray()) {
+                log.warn("Bangumi getEpisodes returned unexpected format for subjectId={}", subjectId);
+                return null;
+            }
+            List<JsonNode> eps = new ArrayList<>();
+            data.forEach(eps::add);
+            eps.sort(Comparator.comparingDouble(e -> e.path("sort").asDouble(0)));
+            Map<Long, String> idToNumber = new HashMap<>();
+            for (int i = 0; i < eps.size(); i++) {
+                JsonNode ep = eps.get(i);
+                long epId = ep.path("id").asLong(-1);
+                if (epId <= 0) continue;
+                String number = String.valueOf(i + 1);
+                idToNumber.put(epId, number);
+                episodeIdCache.put(subjectId + ":order:" + number, new CachedEpisodeId(
+                        epId,
+                        ep.path("sort").asDouble(0),
+                        ep.path("name").asText(null),
+                        ep.path("name_cn").asText(null),
+                        ep.path("airdate").asText(null)));
+            }
+            episodeListCache.put(subjectId, new CachedEpisodeList(idToNumber, System.currentTimeMillis()));
+            return idToNumber;
+        } catch (Exception e) {
+            log.warn("Bangumi episode id mapping failed for subjectId={}: {}", subjectId, e.getMessage());
+            return null;
+        }
+    }
+
     private JsonNode resolveBangumiEpisode(Long subjectId, String episodeNumber) {
         int targetNumber;
         try {
@@ -439,15 +544,19 @@ public class BangumiSyncService {
      * @param animeId       本地番剧 ID
      * @param episodeNumber 集数（如 "5"）
      */
-    public void syncEpisodeWatchedToBangumi(Long userId, Long animeId, String episodeNumber) {
-        CompletableFuture.runAsync(() -> {
-            try {
-                doSyncEpisodeWatched(userId, animeId, episodeNumber);
-            } catch (Exception e) {
-                log.warn("Bangumi sync failed: episode watched for userId={}, animeId={}, episodeNumber={}: {}",
-                        userId, animeId, episodeNumber, e.getMessage());
-            }
-        }, syncExecutor);
+    public Map<String, Object> syncEpisodeWatchedToBangumi(Long userId, Long animeId, String episodeNumber) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        try {
+            boolean ok = doSyncEpisodeWatched(userId, animeId, episodeNumber);
+            result.put("success", ok);
+            result.put("message", ok ? "已同步到 Bangumi" : "Bangumi 同步失败");
+        } catch (Exception e) {
+            log.warn("Bangumi sync failed: episode watched for userId={}, animeId={}, episodeNumber={}: {}",
+                    userId, animeId, episodeNumber, e.getMessage());
+            result.put("success", false);
+            result.put("message", "Bangumi 同步失败: " + e.getMessage());
+        }
+        return result;
     }
 
     /**
@@ -793,19 +902,19 @@ public class BangumiSyncService {
     /**
      * 同步单集"已看"状态到 Bangumi。
      */
-    private void doSyncEpisodeWatched(Long userId, Long animeId, String episodeNumber) {
+    private boolean doSyncEpisodeWatched(Long userId, Long animeId, String episodeNumber) {
         // 1. 获取用户 access token
         String accessToken = getBangumiAccessToken(userId);
         if (accessToken == null) {
             log.debug("Bangumi episode sync skipped: no access token for userId={}", userId);
-            return;
+            return false;
         }
 
         // 2. 获取 Bangumi subject ID
         Long subjectId = getBangumiSubjectId(animeId);
         if (subjectId == null) {
             log.debug("Bangumi episode sync skipped: no bangumiSubjectId for animeId={}", animeId);
-            return;
+            return false;
         }
 
         // 3. 按 episodes 数组中的索引顺序匹配 Bangumi 剧集 ID（与获取单集吐槽保持一致），
@@ -814,12 +923,12 @@ public class BangumiSyncService {
         if (matchedEpisode == null) {
             log.warn("Bangumi episode sync skipped: cannot map episodeNumber={} for subjectId={}",
                     episodeNumber, subjectId);
-            return;
+            return false;
         }
         Long bangumiEpisodeId = matchedEpisode.path("id").asLong(-1);
         if (bangumiEpisodeId <= 0) {
             log.warn("Bangumi episode sync skipped: matched episode has no id for subjectId={}", subjectId);
-            return;
+            return false;
         }
 
         // 4. 标记剧集为"看过"
@@ -830,7 +939,7 @@ public class BangumiSyncService {
         if (response.getStatusCode().is2xxSuccessful()) {
             log.info("Bangumi episode sync success: userId={}, subjectId={}, episodeNumber={}, bgmEpisodeId={}",
                     userId, subjectId, episodeNumber, bangumiEpisodeId);
-            return;
+            return true;
         }
 
         // 5. 如果返回 400，可能是条目尚未收藏，先创建"在看"收藏再重试
@@ -846,6 +955,7 @@ public class BangumiSyncService {
                 if (retryResp.getStatusCode().is2xxSuccessful()) {
                     log.info("Bangumi episode sync success (after auto-collect): userId={}, subjectId={}, episodeNumber={}",
                             userId, subjectId, episodeNumber);
+                    return true;
                 } else {
                     log.warn("Bangumi episode sync failed after auto-collect: HTTP {} for episodeId={}",
                             retryResp.getStatusCode().value(), bangumiEpisodeId);
@@ -854,7 +964,7 @@ public class BangumiSyncService {
                 log.warn("Bangumi episode sync failed: cannot auto-collect subjectId={}, HTTP {}",
                         subjectId, collectResp.getStatusCode().value());
             }
-            return;
+            return false;
         }
 
         if (response.getStatusCode().value() == 401) {
@@ -863,6 +973,7 @@ public class BangumiSyncService {
             log.warn("Bangumi episode sync failed: HTTP {} for episodeId={}",
                     response.getStatusCode().value(), bangumiEpisodeId);
         }
+        return false;
     }
 
     // ==================== 辅助方法 ====================

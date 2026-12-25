@@ -244,7 +244,7 @@ const canPlayEpisode = (ep) => {
 }
 
 // 已绑定 Bangumi 时拉取"已看过"的剧集，用于选集面板标记
-const { watchedEpisodeNumbers, refresh: refreshWatchedEpisodes, markWatchedLocally } = useBangumiWatched(
+const { watchedEpisodeNumbers, refresh: refreshWatchedEpisodes } = useBangumiWatched(
   animeId,
   computed(() => Boolean(userInfo.value?.bangumiBound))
 )
@@ -315,20 +315,14 @@ const syncEpisodeWatchedToBangumi = async () => {
   const duration = art.value?.duration || 0
   if (duration > 0 && currentTime / duration < 0.8) return
 
-  _lastSyncedKey = key
-
-  // 立即在本地标记"看过"，选集面板实时响应（乐观标记与后端数据合并展示，不会被刷新抹掉）
-  if (userInfo.value?.bangumiBound) {
-    markWatchedLocally(episodePos)
-  }
-
   try {
     await syncEpisodeWatched({
       animeId: animeId.value,
       episodeNumber: String(episodePos)
     })
-    // 稍后从服务端核对一次，将后端已写入的结果合并进来
-    setTimeout(() => refreshWatchedEpisodes(), 3000)
+    // 后端已等待 Bangumi 确认写入成功；此时再刷新服务端已看集合，绝不提前本地标记。
+    _lastSyncedKey = key
+    await refreshWatchedEpisodes()
   } catch (e) {
     // 静默失败 — 同步是最大努力，不应打扰用户
     console.debug('Bangumi 剧集同步跳过:', e)

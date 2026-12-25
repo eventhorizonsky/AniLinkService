@@ -80,6 +80,49 @@ public class BangumiApiService {
         return execute(resolveBaseUrl(BANGUMI_API_BASE), "GET", "/v0/me", accessToken, null, null);
     }
 
+    /**
+     * 获取用户在单个条目上的收视进度（legacy web API）。
+     *
+     * <p>与 czy0729/Bangumi 客户端的 {@code API_USER_PROGRESS} 一致：
+     * {@code GET /user/{username}/progress?subject_id=...}，返回每集的 Bangumi episode id
+     * 与「看过 / 抛弃」状态，一次请求即可拿到精确的已看集合。</p>
+     *
+     * <p>当前主方案为 ECH 且已配置代理时，该接口优先走代理通道：部分部署里 legacy 接口经
+     * 代理 0.5~1 秒即可返回，而 ECH 的 v0 两步查询需要数秒。未配置代理时仍走当前方案。</p>
+     */
+    public ResponseEntity<String> getUserProgressLegacy(String username, Long subjectId, String accessToken) {
+        if (!StringUtils.hasText(username) || subjectId == null) {
+            return new ResponseEntity<>("", HttpStatus.BAD_REQUEST);
+        }
+        BangumiNetworkSettings settings = settingsResolver.resolve();
+        OkHttpClient client;
+        String base;
+        if (settings.mode == BangumiNetworkMode.ECH && settings.isProxyConfigured()) {
+            client = clientProvider.getProxyClient();
+            base = BANGUMI_API_BASE;
+        } else {
+            client = clientProvider.getClient(settings);
+            base = resolveBaseUrl(BANGUMI_API_BASE);
+        }
+        HttpUrl url = HttpUrl.parse(base + "/user/" + username.trim() + "/progress")
+                .newBuilder()
+                .addQueryParameter("subject_id", String.valueOf(subjectId))
+                .build();
+        Request request = new Request.Builder()
+                .url(url)
+                .headers(buildHeaders(accessToken))
+                .get()
+                .build();
+        try (Response response = client.newCall(request).execute()) {
+            String body = response.body() != null ? response.body().string() : "";
+            log.debug("Bangumi legacy progress {} subject={} returned {}", username, subjectId, response.code());
+            return new ResponseEntity<>(body, HttpStatus.valueOf(response.code()));
+        } catch (IOException e) {
+            log.warn("Bangumi legacy progress failed for user={} subject={}: {}", username, subjectId, e.getMessage());
+            return new ResponseEntity<>("", HttpStatus.BAD_GATEWAY);
+        }
+    }
+
     public ResponseEntity<String> getUserCollection(String accessToken, String username, Long subjectId) {
         return execute(resolveBaseUrl(BANGUMI_API_BASE), "GET", "/v0/users/" + username + "/collections/" + subjectId, accessToken, null, null);
     }

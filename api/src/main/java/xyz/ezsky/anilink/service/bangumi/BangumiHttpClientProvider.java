@@ -101,23 +101,36 @@ public class BangumiHttpClientProvider {
         switch (settings.mode) {
             case ECH:
                 return new EchOkHttpClient(echTransport, settings.echDohUrls, 25_000L, true);
-            case PROXY: {
-                OkHttpClient.Builder builder = baseBuilder();
-                if (settings.isProxyConfigured()) {
-                    Proxy.Type type = settings.isSocks() ? Proxy.Type.SOCKS : Proxy.Type.HTTP;
-                    builder.proxy(new Proxy(type, new InetSocketAddress(settings.proxyHost, settings.proxyPort)));
-                    if (!settings.isSocks() && !settings.proxyUsername.isBlank()) {
-                        builder.proxyAuthenticator(proxyAuthenticator(settings));
-                    }
-                } else {
-                    log.warn("Bangumi 方案为代理但未配置主机/端口，将直连");
-                }
-                return builder.build();
-            }
+            case PROXY:
+                return buildProxyClient(settings);
             case MIRROR:
             default:
                 return baseBuilder().dns(PREFER_IPV4).build();
         }
+    }
+
+    /**
+     * 仅使用已配置的 HTTP/SOCKS 代理构建客户端，不受当前主方案影响。
+     *
+     * <p>用于「ECH 主方案 + 代理作为 legacy 接口快速通道」：部分旧接口（例如官方客户端
+     * 使用的收视进度接口）经代理访问明显快于 ECH，同时仍复用用户已保存的代理配置。</p>
+     */
+    public OkHttpClient getProxyClient() {
+        return buildProxyClient(settingsResolver.resolve());
+    }
+
+    private OkHttpClient buildProxyClient(BangumiNetworkSettings settings) {
+        OkHttpClient.Builder builder = baseBuilder();
+        if (settings.isProxyConfigured()) {
+            Proxy.Type type = settings.isSocks() ? Proxy.Type.SOCKS : Proxy.Type.HTTP;
+            builder.proxy(new Proxy(type, new InetSocketAddress(settings.proxyHost, settings.proxyPort)));
+            if (!settings.isSocks() && !settings.proxyUsername.isBlank()) {
+                builder.proxyAuthenticator(proxyAuthenticator(settings));
+            }
+        } else {
+            log.warn("Bangumi 代理未配置主机/端口，将直连");
+        }
+        return builder.build();
     }
 
     /**
