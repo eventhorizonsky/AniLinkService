@@ -29,6 +29,42 @@ export const updateMediaFile = (fileId, data) =>
 export const getRematchCandidates = (mediaFileId) =>
   axios.get(`${API_BASE}/media-files/${mediaFileId}/rematch-candidates`).then((r) => r.data)
 
+export const unmatchMediaFile = (fileId) =>
+  axios.post(`${API_BASE}/media-files/${fileId}/unmatch`).then((r) => r.data)
+
+export const ignoreMediaFile = (fileId) =>
+  axios.post(`${API_BASE}/media-files/${fileId}/ignore`).then((r) => r.data)
+
+export const unignoreMediaFile = (fileId) =>
+  axios.post(`${API_BASE}/media-files/${fileId}/unignore`).then((r) => r.data)
+
+export const ignoreMediaDirectory = (fileId) =>
+  axios.post(`${API_BASE}/media-files/${fileId}/ignore-directory`).then((r) => r.data)
+
+export const batchIgnoreMediaFiles = (ids) =>
+  axios.post(`${API_BASE}/media-files/batch-ignore`, { ids }).then((r) => r.data)
+
+export const batchUnignoreMediaFiles = (ids) =>
+  axios.post(`${API_BASE}/media-files/batch-unignore`, { ids }).then((r) => r.data)
+
+export const batchUnmatchMediaFiles = (ids) =>
+  axios.post(`${API_BASE}/media-files/batch-unmatch`, { ids }).then((r) => r.data)
+
+export const getIgnoreRules = (params) =>
+  axios.get(`${API_BASE}/media-ignore-rules`, { params }).then((r) => r.data)
+
+export const createIgnoreRule = (data) =>
+  axios.post(`${API_BASE}/media-ignore-rules`, data).then((r) => r.data)
+
+export const updateIgnoreRule = (ruleId, data) =>
+  axios.put(`${API_BASE}/media-ignore-rules/${ruleId}`, data).then((r) => r.data)
+
+export const deleteIgnoreRule = (ruleId) =>
+  axios.delete(`${API_BASE}/media-ignore-rules/${ruleId}`).then((r) => r.data)
+
+export const previewIgnoreRule = (data) =>
+  axios.post(`${API_BASE}/media-ignore-rules/preview`, data).then((r) => r.data)
+
 export const removeMediaFile = (fileId, params) =>
   axios.delete(`${API_BASE}/media-files/${fileId}`, { params }).then((r) => r.data)
 

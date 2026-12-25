@@ -54,6 +54,9 @@ public class MediaScannerService {
     @Autowired
     private MediaMatchQueueManager mediaMatchQueueManager;
 
+    @Autowired
+    private MediaIgnoreRuleService mediaIgnoreRuleService;
+
     private final ExecutorService executorService = Executors.newFixedThreadPool(4);
     private final ScheduledExecutorService scheduledExecutor = Executors.newSingleThreadScheduledExecutor();
     private final Map<Path, ScheduledFuture<?>> scheduledTasks = new ConcurrentHashMap<>();
@@ -139,12 +142,13 @@ public class MediaScannerService {
                 for (MediaFile f : existingFiles) {
                     existingFilesMap.put(normalizePathKey(f.getFilePath()), f);
                 }
+                MediaIgnoreMatcher ignoreMatcher = mediaIgnoreRuleService.matcherForLibrary(library.getId());
 
                 Files.walkFileTree(libraryPath, new SimpleFileVisitor<Path>() {
                     @Override
                     public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
                         if (isVideoFile(file)) {
-                            processFile(library, file, attrs, existingFilesMap);
+                            processFile(library, file, attrs, existingFilesMap, ignoreMatcher, libraryPath);
                         }
                         return FileVisitResult.CONTINUE;
                     }
@@ -179,23 +183,41 @@ public class MediaScannerService {
      * @param attrs            文件属性（如大小、最后修改时间）
      * @param existingFilesMap 当前媒体库中已存在文件的映射（filePath -> MediaFile）
      */
-    private void processFile(MediaLibrary library, Path file, BasicFileAttributes attrs, Map<String, MediaFile> existingFilesMap) {
+    private void processFile(MediaLibrary library, Path file, BasicFileAttributes attrs,
+                             Map<String, MediaFile> existingFilesMap,
+                             MediaIgnoreMatcher ignoreMatcher, Path libraryRoot) {
         String filePath = normalizePathKey(file);
         MediaFile existingFile = existingFilesMap.get(filePath);
+        boolean ignored = ignoreMatcher.isIgnored(libraryRoot, file);
 
         if (existingFile != null) {
             if (existingFile.getLastModified() != attrs.lastModifiedTime().toMillis() || existingFile.getSize() != attrs.size()) {
                 existingFile.setLastModified(attrs.lastModifiedTime().toMillis());
                 existingFile.setSize(attrs.size());
-                // 重置元数据提取标志，以便重新提取
-                existingFile.setMetadataFetched(false);
                 // 文件内容变化后，清空旧 hash/匹配结果，避免后续匹配误用历史数据。
                 existingFile.setHash(null);
+                clearMatchBinding(existingFile);
+
+                // 已忽略文件只更新文件大小/修改时间，不重新提取元数据、不入匹配队列。
+                if (ignored) {
+                    existingFile.setMatchStatus(MatchStatus.IGNORED);
+                    mediaFileRepository.save(existingFile);
+                    log.info("Updated ignored file: {}", filePath);
+                    return;
+                }
+
+                // 重置元数据提取标志，以便重新提取
+                existingFile.setMetadataFetched(false);
+
+                // 手动未匹配是稳定状态：文件内容变化后仍保持，只补回技术元数据，不重新进入自动匹配。
+                if (existingFile.getMatchStatus() == MatchStatus.MANUALLY_UNMATCHED) {
+                    mediaFileRepository.save(existingFile);
+                    log.info("Updated manually unmatched file, keeping manual state: {}", filePath);
+                    metadataQueueManager.triggerProcessing();
+                    return;
+                }
+
                 existingFile.setMatchStatus(MatchStatus.UNMATCHED);
-                existingFile.setEpisodeId(null);
-                existingFile.setAnimeId(null);
-                existingFile.setAnimeTitle(null);
-                existingFile.setEpisodeTitle(null);
                 mediaFileRepository.save(existingFile);
                 log.info("Updated file: {}", filePath);
 
@@ -205,6 +227,22 @@ public class MediaScannerService {
                 // 仅触发后台处理器；具体任务由处理器按库内待处理文件分批拉取。
                 metadataQueueManager.triggerProcessing();
             }
+            // 内容未变化时也兜底校正一次忽略状态，避免规则重算与扫描并发时状态漂移。
+            if (ignored && existingFile.getMatchStatus() != MatchStatus.IGNORED) {
+                existingFile.setMatchStatus(MatchStatus.IGNORED);
+                clearMatchBinding(existingFile);
+                mediaFileRepository.save(existingFile);
+                log.info("Marked existing file as ignored during scan: {}", filePath);
+            } else if (!ignored && existingFile.getMatchStatus() == MatchStatus.IGNORED) {
+                existingFile.setMatchStatus(MatchStatus.UNMATCHED);
+                clearMatchBinding(existingFile);
+                mediaFileRepository.save(existingFile);
+                mediaMatchQueueManager.addToQueue(existingFile.getId());
+                if (!Boolean.TRUE.equals(existingFile.getMetadataFetched())) {
+                    metadataQueueManager.triggerProcessing();
+                }
+                log.info("Restored previously ignored file during scan: {}", filePath);
+            }
         } else {
             MediaFile newMediaFile = new MediaFile();
             newMediaFile.setLibrary(library);
@@ -213,9 +251,17 @@ public class MediaScannerService {
             newMediaFile.setLastModified(attrs.lastModifiedTime().toMillis());
             newMediaFile.setSize(attrs.size());
             newMediaFile.setMetadataFetched(false);  // 标记待提取元数据
+            newMediaFile.setMatchStatus(ignored ? MatchStatus.IGNORED : MatchStatus.UNMATCHED);
             MediaFile savedFile = mediaFileRepository.save(newMediaFile);
-            log.info("Added new file: {}", filePath);
             existingFilesMap.put(filePath, savedFile);
+
+            if (ignored) {
+                // 只保留一条 IGNORED 记录供“已忽略”筛选和取消忽略，重活（FFprobe/字幕/缩略图/匹配）全部跳过。
+                log.info("Added ignored file (skipped metadata/matching): {}", filePath);
+                return;
+            }
+
+            log.info("Added new file: {}", filePath);
 
             // 新文件落库后立即入匹配队列，匹配所需字段由匹配队列自行补齐（hash）。
             mediaMatchQueueManager.addToQueue(savedFile.getId());
@@ -223,6 +269,13 @@ public class MediaScannerService {
             // 仅触发后台处理器；具体任务由处理器按库内待处理文件分批拉取。
             metadataQueueManager.triggerProcessing();
         }
+    }
+
+    private void clearMatchBinding(MediaFile mediaFile) {
+        mediaFile.setEpisodeId(null);
+        mediaFile.setAnimeId(null);
+        mediaFile.setAnimeTitle(null);
+        mediaFile.setEpisodeTitle(null);
     }
 
     /**
@@ -373,8 +426,9 @@ public class MediaScannerService {
                             for (MediaFile f : existingFiles) {
                                 existingFilesMap.put(normalizePathKey(f.getFilePath()), f);
                             }
+                            MediaIgnoreMatcher ignoreMatcher = mediaIgnoreRuleService.matcherForLibrary(library.getId());
                             // 注意：无论是新文件还是修改的文件，匹配队列将在元数据提取完成后自动添加
-                            processFile(library, file, attrs, existingFilesMap);
+                            processFile(library, file, attrs, existingFilesMap, ignoreMatcher, Paths.get(library.getPath()));
                         }
                     }
                 }

@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import xyz.ezsky.anilink.model.entity.MatchStatus;
 import xyz.ezsky.anilink.repository.MediaFileRepository;
 import xyz.ezsky.anilink.model.entity.MediaFile;
 import jakarta.annotation.PostConstruct;
@@ -141,7 +142,8 @@ public class MediaMetadataQueueManager implements Closeable {
 
         int fetchSize = Math.max(1, Math.min(dispatchBatchSize, availableSlots));
         int querySize = Math.max(fetchSize * 3, fetchSize);
-        var page = mediaFileRepository.findByMetadataFetchedFalse(
+        var page = mediaFileRepository.findByMetadataFetchedFalseAndMatchStatusNot(
+            MatchStatus.IGNORED,
             PageRequest.of(0, querySize, Sort.by(Sort.Direction.ASC, "id"))
         );
 
@@ -181,7 +183,7 @@ public class MediaMetadataQueueManager implements Closeable {
      * 获取队列中待处理的任务数
      */
     public int getQueueSize() {
-        return (int) mediaFileRepository.countByMetadataFetchedFalse();
+        return (int) mediaFileRepository.countByMetadataFetchedFalseAndMatchStatusNot(MatchStatus.IGNORED);
     }
 
     /**
@@ -287,4 +289,3 @@ public class MediaMetadataQueueManager implements Closeable {
         target.setMetadataFetched(source.getMetadataFetched());
     }
 }
-

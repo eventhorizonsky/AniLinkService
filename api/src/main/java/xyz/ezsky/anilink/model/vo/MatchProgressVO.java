@@ -14,6 +14,8 @@ public class MatchProgressVO {
     private long totalFiles;
     private long matched;
     private long noMatch;
+    private long manuallyUnmatched;
+    private long ignored;
     private long pendingMatch;
     private int queuePending;
     private int activeBatches;

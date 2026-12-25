@@ -61,7 +61,8 @@ public class MediaSubtitleService {
             normalizedSourceType = null;
         }
 
-        Page<MediaSubtitle> result = mediaSubtitleRepository.searchSubtitles(normalizedKeyword, normalizedSourceType, pageable);
+        Page<MediaSubtitle> result = mediaSubtitleRepository.searchSubtitles(
+                normalizedKeyword, normalizedSourceType, xyz.ezsky.anilink.model.entity.MatchStatus.IGNORED, pageable);
         return PageVO.<MediaSubtitleAdminDTO>builder()
                 .content(result.getContent().stream().map(this::toAdminDTO).collect(Collectors.toList()))
                 .totalElements(result.getTotalElements())

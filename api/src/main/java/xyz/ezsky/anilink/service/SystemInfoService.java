@@ -60,9 +60,9 @@ public class SystemInfoService {
     @Autowired
     private MediaMatchQueueManager mediaMatchQueueManager;
 
-    /** 视为"未匹配"的匹配状态：从未匹配过 + 尝试匹配但无结果 */
+    /** 视为"未匹配"的匹配状态：从未匹配过 + 尝试匹配但无结果 + 用户手动设为未匹配 */
     private static final List<MatchStatus> UNMATCHED_STATUSES =
-            Arrays.asList(MatchStatus.UNMATCHED, MatchStatus.NO_MATCH_FOUND);
+            Arrays.asList(MatchStatus.UNMATCHED, MatchStatus.NO_MATCH_FOUND, MatchStatus.MANUALLY_UNMATCHED);
     
     @Autowired
     public SystemInfoService(javax.sql.DataSource dataSource, Environment environment) {
@@ -76,7 +76,8 @@ public class SystemInfoService {
     public DashboardStatsVO getDashboardStats() {
         DashboardStatsVO vo = new DashboardStatsVO();
         vo.setAnimeCount(animeRepository.count());
-        vo.setMediaFileCount(mediaFileRepository.count());
+        // 已忽略文件不计入媒体库看板与占用空间
+        vo.setMediaFileCount(mediaFileRepository.countByMatchStatusNot(MatchStatus.IGNORED));
         vo.setSubtitleCount(mediaSubtitleRepository.count());
         vo.setDanmakuCount(danmakuRecordRepository.count());
         vo.setRssSubscriptionCount(resourceRssSubscriptionRepository.count());
@@ -86,7 +87,7 @@ public class SystemInfoService {
         vo.setMatchedCount(mediaFileRepository.countByMatchStatus(MatchStatus.MATCHED));
         vo.setUnmatchedCount(mediaFileRepository.countByMatchStatusIn(UNMATCHED_STATUSES));
         vo.setPendingMatchQueueCount((long) mediaMatchQueueManager.getQueueSize());
-        vo.setMediaTotalSizeBytes(mediaFileRepository.sumAllFileSize());
+        vo.setMediaTotalSizeBytes(mediaFileRepository.sumFileSizeExcludingStatus(MatchStatus.IGNORED));
         return vo;
     }
     

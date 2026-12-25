@@ -51,6 +51,9 @@ public class MediaLibraryService {
     private MediaMatchQueueManager mediaMatchQueueManager;
 
     @Autowired
+    private MediaIgnoreRuleService mediaIgnoreRuleService;
+
+    @Autowired
     private ScheduledTaskRegistry scheduledTaskRegistry;
 
     @PostConstruct
@@ -136,6 +139,9 @@ public class MediaLibraryService {
 
         // 删除媒体文件数据库记录
         mediaFileRepository.deleteByLibraryId(id);
+
+        // 清理该媒体库专属的忽略规则（全局规则保留）
+        mediaIgnoreRuleService.deleteRulesForLibrary(id);
 
         // 删除已无任何剧集文件关联的 anime 记录
         Set<Long> orphanAnimeIds = affectedAnimeIds.stream()

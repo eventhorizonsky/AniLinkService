@@ -17,7 +17,17 @@ public enum MatchStatus {
     /**
      * 尝试匹配但无匹配项：2
      */
-    NO_MATCH_FOUND(2, "未找到匹配");
+    NO_MATCH_FOUND(2, "未找到匹配"),
+
+    /**
+     * 用户手动设为未匹配，自动匹配队列与定时重匹配不会处理：3
+     */
+    MANUALLY_UNMATCHED(3, "手动未匹配"),
+
+    /**
+     * 命中忽略规则，不参与元数据提取、匹配与媒体库展示：4
+     */
+    IGNORED(4, "已忽略");
 
     private final int value;
     private final String description;

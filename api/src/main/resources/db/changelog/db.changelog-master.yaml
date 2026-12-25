@@ -84,6 +84,9 @@ databaseChangeLog:
   - include:
       file: common/db.changelog-v28-user-avatar.yaml
       relativeToChangelogFile: true
+  - include:
+      file: common/db.changelog-v29-media-ignore.yaml
+      relativeToChangelogFile: true
   # Database-specific changelogs
   - include:
       file: h2/db.changelog-h2-init.yaml
