@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.5.0](https://github.com/eventhorizonsky/AniLinkService/compare/v1.4.0...v1.5.0) (2026-12-25)
+
+
+### Features
+
+* ECH 方案落地（Rustls 助手）+ 镜像推导与 IPv4 优先 + 配置页精简 ([13389b6](https://github.com/eventhorizonsky/AniLinkService/commit/13389b63d5979bccc44b8230610afb70ce5f1b01))
+* 网络方案三选一（DoH / 代理 / 镜像）+ 图片服务端代理缓存 ([12b42a5](https://github.com/eventhorizonsky/AniLinkService/commit/12b42a5febbf75764b94aaa4909e9fccad44ce75))
+* 封面缓存落盘 NAS（元数据表 / LRU 淘汰 / 负缓存 / 热图预热） ([e85c3f3](https://github.com/eventhorizonsky/AniLinkService/commit/e85c3f3e84cfee01b175d3a71f8d8bfc0c5b1e15))
+* 新增自动补全追番与高级用户角色 ([00e08c7](https://github.com/eventhorizonsky/AniLinkService/commit/00e08c72b85fa937d72c1bedf4d11219b124ba12))
+* 完善候选管理、进度展示与目标唯一化 ([d3bbe0b](https://github.com/eventhorizonsky/AniLinkService/commit/d3bbe0bf82d403ceef73758b6fb81ae69914f36f))
+* 完善自动补全提示、用户头像与通知去重 ([d7a90a8](https://github.com/eventhorizonsky/AniLinkService/commit/d7a90a827c5eb4187a32c816f1e8f5f3b08e6add))
+
+
+### Bug Fixes
+
+* DoH 默认端点改为 doh.pub，并提示被污染的解析结果 ([dcf8fb7](https://github.com/eventhorizonsky/AniLinkService/commit/dcf8fb733388060ada6c30967c14a63a60c0a2ef))
+* 修复 PostgreSQL 下不带关键词的列表查询报 lower(bytea) 不存在 ([6cff729](https://github.com/eventhorizonsky/AniLinkService/commit/6cff72948eddbfe175c72f0ee8b01ee62fa877c7))
+* 跨媒体库统计已覆盖剧集并取消重复下载 ([7833a64](https://github.com/eventhorizonsky/AniLinkService/commit/7833a643605a24cd75a35edc9de75286645b8c32))
+* 按实际下载字节判断停滞，避免死种不触发换源 ([24c173c](https://github.com/eventhorizonsky/AniLinkService/commit/24c173cfd647c6498b73fb7c618a813a47a392f6))
+* 修复详情弹窗标签栏被内容挤压 ([31a9e68](https://github.com/eventhorizonsky/AniLinkService/commit/31a9e68fa863aaaa602dc45f3c9b948193b005a3))
+* 加快已看进度读取并仅确认成功后标记 ([7abc327](https://github.com/eventhorizonsky/AniLinkService/commit/7abc32736f3201550d961a9c73e795a424a495a2))
+
 ## [1.4.0](https://github.com/eventhorizonsky/AniLinkService/compare/v1.3.0...v1.4.0) (2026-09-11)
 
 
