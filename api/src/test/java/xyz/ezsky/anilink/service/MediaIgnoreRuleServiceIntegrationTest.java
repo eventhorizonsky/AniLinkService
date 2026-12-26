@@ -220,4 +220,20 @@ class MediaIgnoreRuleServiceIntegrationTest {
                 library.getId(), 0, 50, null, null, MatchStatus.MANUALLY_UNMATCHED);
         assertThat(manualList.getTotalElements()).isEqualTo(2);
     }
+
+    @Test
+    void defaultRulesAreSeededButDisabled() {
+        List<MediaIgnoreRule> defaults = ruleRepository.findAllByOrderByIdAsc().stream()
+                .filter(rule -> rule.getId() != null && rule.getId() >= 2900001L && rule.getId() <= 2900009L)
+                .toList();
+        assertThat(defaults).hasSize(9);
+        assertThat(defaults).allSatisfy(rule -> {
+            assertThat(rule.getEnabled()).isFalse();
+            assertThat(rule.getLibraryId()).isNull();
+            assertThat(rule.getRuleType()).isEqualTo(MediaIgnoreRule.RuleType.GLOB);
+            assertThat(rule.getEffect()).isEqualTo(MediaIgnoreRule.RuleEffect.IGNORE);
+        });
+        assertThat(defaults).extracting(MediaIgnoreRule::getPattern)
+                .contains("*NCOP*", "*NCED*", "*PV*", "*CM*", "*Menu*", "*特典*", "**/SPs/**");
+    }
 }

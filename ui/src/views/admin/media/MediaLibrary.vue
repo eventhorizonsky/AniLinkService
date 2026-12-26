@@ -1,5 +1,7 @@
 <script setup>
+import { ref } from 'vue'
 import { useMediaLibrary } from '../../../composables/useMediaLibrary'
+import IgnoreRulesDialog from '../../../components/admin/media/IgnoreRulesDialog.vue'
 import {
   getLibraries,
   getLibraryPaths,
@@ -65,12 +67,14 @@ const {
     }
   }
 })
+
+const ignoreRulesDialog = ref(false)
 </script>
 
 <template>
   <div>
     <v-card class="mb-4">
-      <v-card-text class="d-flex gap-2">
+      <v-card-text class="d-flex flex-wrap gap-2">
         <v-btn
           color="primary"
           variant="elevated"
@@ -89,6 +93,14 @@ const {
         >
           <v-icon start>mdi-database-refresh</v-icon>
           重新获取所有元数据
+        </v-btn>
+        <v-btn
+          color="secondary"
+          variant="outlined"
+          @click="ignoreRulesDialog = true"
+        >
+          <v-icon start>mdi-eye-off-outline</v-icon>
+          忽略规则
         </v-btn>
       </v-card-text>
     </v-card>
@@ -235,6 +247,11 @@ const {
     </v-card>
 
     <v-progress-linear v-else indeterminate color="primary" />
+
+    <IgnoreRulesDialog
+      v-model="ignoreRulesDialog"
+      :libraries="mediaLibraries"
+    />
 
     <!-- 添加媒体库对话框 -->
     <v-dialog v-model="dialog" max-width="700">

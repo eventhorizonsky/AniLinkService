@@ -2,7 +2,6 @@
 import { computed, ref, onMounted, watch, onBeforeUnmount } from 'vue'
 import { askAppConfirm, showAppMessage } from '../../../utils/ui-feedback'
 import MediaRematchDialog from '../../../components/admin/media/MediaRematchDialog.vue'
-import IgnoreRulesDialog from '../../../components/admin/media/IgnoreRulesDialog.vue'
 import SubtitleManager from '../../../components/admin/media/SubtitleManager.vue'
 import { formatFileSize, formatDurationHuman } from '../../../utils/format'
 import { getMatchStatusMeta } from '../../../utils/mediaMatchStatus'
@@ -30,7 +29,6 @@ const mediaLibraries = ref([])
 const reprocessingLibraryId = ref(null)
 const rematchDialog = ref(false)
 const rematchTargetFile = ref(null)
-const ignoreRulesDialog = ref(false)
 const subtitleDialog = ref(false)
 const selectedFileForSubtitle = ref(null)
 const selectedFile = ref(null)
@@ -282,7 +280,7 @@ const handleUnignore = async (file) => {
 const handleIgnoreDirectory = async (file) => {
   const confirmed = await askAppConfirm({
     title: '忽略所在目录',
-    message: `确定为「${file.fileName}」所在目录创建忽略规则吗？该目录下所有视频都会被忽略，可随时在“忽略规则”中删除或停用该规则。`,
+    message: `确定为「${file.fileName}」所在目录创建忽略规则吗？该目录下所有视频都会被忽略，可随时在“媒体库配置 → 忽略规则”中删除或停用该规则。`,
     color: 'warning'
   })
   if (!confirmed) return
@@ -352,11 +350,6 @@ const handleBatchUnmatch = () => runBatch(batchUnmatchMediaFiles, {
   message: '清空所选文件的番剧/剧集匹配后，它们不会被自动匹配队列再次处理。',
   successLabel: '批量设为未匹配完成'
 })
-
-const handleRulesChanged = () => {
-  selectedIds.value = []
-  reloadFromFirstPage()
-}
 
 // 批量重新获取元数据
 const reprocessMetadata = async (libraryId) => {
@@ -492,15 +485,6 @@ onMounted(() => {
             >
               <v-icon start>mdi-refresh</v-icon>
               重新获取元数据
-            </v-btn>
-            <v-btn
-              color="secondary"
-              variant="outlined"
-              size="small"
-              @click="ignoreRulesDialog = true"
-            >
-              <v-icon start>mdi-eye-off-outline</v-icon>
-              忽略规则
             </v-btn>
             <template v-if="selectedCount > 0">
               <v-divider vertical class="mx-1" />
@@ -807,12 +791,6 @@ onMounted(() => {
       :media-file="rematchTargetFile"
       @applied="handleRematchApplied"
       @update:model-value="(value) => { if (!value) closeRematchDialog() }"
-    />
-
-    <IgnoreRulesDialog
-      v-model="ignoreRulesDialog"
-      :libraries="mediaLibraries"
-      @changed="handleRulesChanged"
     />
 
     <!-- 文件详情对话框 -->
