@@ -6,6 +6,10 @@ import { API_BASE } from '../utils/constants'
 export const getBangumiAccountStatus = () =>
   axios.get(`${API_BASE}/bangumi/account/status`).then((r) => r.data)
 
+/** 实时调用 Bangumi /v0/me 验证已绑定 Token 的有效期（可能较慢，勿阻塞页面渲染）。 */
+export const verifyBangumiToken = () =>
+  axios.post(`${API_BASE}/bangumi/account/verify`).then((r) => r.data)
+
 export const bindBangumiAccount = (data) =>
   axios.post(`${API_BASE}/bangumi/account/bind`, data).then((r) => r.data)
 

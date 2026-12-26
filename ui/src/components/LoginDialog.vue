@@ -55,7 +55,7 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue', 'request-register', 'login-success'])
 
-const { setToken } = useAuth()
+const { setAuthTokens } = useAuth()
 
 const loginForm = ref({
   account: '',
@@ -82,8 +82,7 @@ const handleLogin = async () => {
     })
 
     if (res?.code === 200 && res?.data) {
-      const { tokenValue } = res.data
-      setToken(tokenValue)
+      setAuthTokens(res.data)
       loginForm.value = { account: '', password: '' }
       emit('login-success')
       emit('update:modelValue', false)

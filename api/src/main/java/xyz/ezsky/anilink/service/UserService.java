@@ -19,6 +19,7 @@ import xyz.ezsky.anilink.repository.RoleRepository;
 import xyz.ezsky.anilink.repository.UserRoleRepository;
 import xyz.ezsky.anilink.model.vo.UserInfoVO;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -203,12 +204,29 @@ public class UserService {
     @Transactional
     public void bindBangumiAccount(Long userId, String accessToken, Long bangumiUserId, String bangumiUsername,
                                    String bangumiNickname, String bangumiAvatarUrl) {
+        bindBangumiAccount(userId, accessToken, bangumiUserId, bangumiUsername, bangumiNickname,
+                bangumiAvatarUrl, null);
+    }
+
+    /**
+     * 保存 Bangumi 绑定信息与最近一次成功验证得到的资料。
+     *
+     * @param profileJson /v0/me 原始响应 JSON；为 null 时保留已有的资料缓存
+     */
+    @Transactional
+    public void bindBangumiAccount(Long userId, String accessToken, Long bangumiUserId, String bangumiUsername,
+                                   String bangumiNickname, String bangumiAvatarUrl, String profileJson) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new RuntimeException("用户不存在"));
         user.setBangumiAccessToken(accessToken);
         user.setBangumiUserId(bangumiUserId);
         user.setBangumiUsername(bangumiUsername);
         user.setBangumiNickname(bangumiNickname);
+        if (profileJson != null) {
+            user.setBangumiProfileJson(profileJson);
+        }
+        user.setBangumiTokenValid(true);
+        user.setBangumiTokenCheckedAt(LocalDateTime.now());
         // 未自定义头像时，自动跟随绑定的 Bangumi 头像；用户手动上传或使用 QQ 头像后不覆盖。
         if (bangumiAvatarUrl != null && !bangumiAvatarUrl.isBlank()
                 && (user.getAvatarSource() == null || user.getAvatarSource().isBlank()
@@ -216,6 +234,18 @@ public class UserService {
             user.setAvatarUrl(bangumiAvatarUrl);
             user.setAvatarSource("bangumi");
         }
+        userRepository.save(user);
+    }
+
+    /**
+     * 记录一次 Bangumi Token 有效性验证的结果（只更新缓存状态，不保存 token 本身）。
+     */
+    @Transactional
+    public void updateBangumiTokenValidity(Long userId, boolean valid) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new RuntimeException("用户不存在"));
+        user.setBangumiTokenValid(valid);
+        user.setBangumiTokenCheckedAt(LocalDateTime.now());
         userRepository.save(user);
     }
 
@@ -227,6 +257,9 @@ public class UserService {
         user.setBangumiUserId(null);
         user.setBangumiUsername(null);
         user.setBangumiNickname(null);
+        user.setBangumiProfileJson(null);
+        user.setBangumiTokenValid(null);
+        user.setBangumiTokenCheckedAt(null);
         userRepository.save(user);
     }
 

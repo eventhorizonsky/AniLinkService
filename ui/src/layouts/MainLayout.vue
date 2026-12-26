@@ -191,7 +191,7 @@ import { useTheme } from '../composables/useTheme'
 import { useAuth } from '../composables/useAuth'
 import { DEFAULT_SITE_NAME, hasRoleLevel, isSuperAdmin } from '../utils/constants'
 import { getThemeColorPreset } from '../utils/themeColors'
-import { getCurrentUser } from '../api/auth'
+import { getCurrentUser, logoutAuth } from '../api/auth'
 import { readSiteConfig, remoteAccessEnabled, remoteAccessTokenRequired } from '../utils/siteConfig'
 import LoginDialog from '../components/LoginDialog.vue'
 import RegisterDialog from '../components/RegisterDialog.vue'
@@ -199,7 +199,7 @@ import MessageBell from '../components/MessageBell.vue'
 import AccentThemePanel from '../components/AccentThemePanel.vue'
 
 const { accentKey } = useTheme()
-const { token, userInfo, isLoggedIn, setUserInfo, clearAuth } = useAuth()
+const { token, refreshToken, userInfo, isLoggedIn, setUserInfo, clearAuth } = useAuth()
 const router = useRouter()
 const route = useRoute()
 const searchQuery = ref('')
@@ -250,8 +250,7 @@ const fetchUserInfo = async () => {
     }
   } catch (error) {
     console.error('获取用户信息失败:', error)
-    // 如果获取失败，清除登录状态
-    handleLogout()
+    // 网络临时失败不清理本地登录态；401 由 http 拦截器续签或统一处理。
   }
 }
 
@@ -392,7 +391,9 @@ const openRegisterDialog = () => {
 }
 
 const handleLogout = () => {
+  const rt = refreshToken.value
   clearAuth()
+  if (rt) logoutAuth(rt).catch(() => {})
   userMenuOpen.value = false
   sidebarOpen.value = false
   router.push('/')

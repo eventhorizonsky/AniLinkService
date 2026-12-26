@@ -1,34 +1,54 @@
 <script setup>
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, onBeforeUnmount, computed } from 'vue'
 import { askAppConfirm, showAppMessage } from '../../utils/ui-feedback'
-import { getBangumiAccountStatus, bindBangumiAccount, unbindBangumiAccount } from '../../api/bangumi'
+import {
+  getBangumiAccountStatus,
+  verifyBangumiToken,
+  bindBangumiAccount,
+  unbindBangumiAccount
+} from '../../api/bangumi'
 import { getCurrentUser, useBangumiAvatar, useQqAvatar, uploadAvatar, resetAvatar } from '../../api/auth'
 import { useAuth } from '../../composables/useAuth'
 import { BANGUMI_ACCESS_TOKEN_URL } from '../../utils/constants'
 
 const { userInfo, setUserInfo } = useAuth()
-const loading = ref(false)
+const statusLoading = ref(false)
 const binding = ref(false)
 const unbinding = ref(false)
+const verifying = ref(false)
 const tokenInput = ref('')
 const qqInput = ref('')
 const avatarBusy = ref(false)
 const avatarBroken = ref(false)
 const fileInput = ref(null)
-const status = ref({
-  bound: false,
-  tokenValid: false,
-  tokenExpired: false,
-  bangumiUserId: null,
-  bangumiUsername: '',
-  bangumiNickname: '',
-  profile: null,
-  statusMessage: '未绑定 Bangumi 账号'
-})
+
+const createSeedStatus = (user) => {
+  const bound = !!user?.bangumiBound
+  return {
+    bound,
+    tokenValid: false,
+    tokenExpired: false,
+    bangumiUserId: null,
+    bangumiUsername: user?.bangumiUsername || '',
+    bangumiNickname: user?.bangumiNickname || '',
+    profile: null,
+    statusMessage: bound ? '已绑定，Token 有效期尚未验证' : '未绑定 Bangumi 账号',
+    tokenCheckedAt: null
+  }
+}
+
+const status = ref(createSeedStatus(userInfo.value))
+const isBound = computed(() => !!status.value.bound || !!userInfo.value?.bangumiBound)
 
 const avatar = computed(() => {
   const p = status.value.profile
-  return p?.avatar?.large || p?.avatar?.medium || p?.avatar?.small || ''
+  return (
+    p?.avatar?.large ||
+    p?.avatar?.medium ||
+    p?.avatar?.small ||
+    (userInfo.value?.avatarSource === 'bangumi' ? userInfo.value?.avatarUrl : '') ||
+    ''
+  )
 })
 
 const currentAvatar = computed(() => userInfo.value?.avatarUrl || '')
@@ -40,6 +60,19 @@ const avatarSourceLabel = computed(() => {
   return '默认头像'
 })
 const userInitial = computed(() => (userInfo.value?.username || '用').charAt(0).toUpperCase())
+
+const stateTone = computed(() => {
+  if (!isBound.value) return { label: '未绑定', color: '#6b7280' }
+  if (verifying.value) return { label: '已绑定 · 验证中', color: '#2563eb' }
+  if (status.value.tokenValid) return { label: '已绑定 · Token 有效', color: '#16a34a' }
+  if (status.value.tokenExpired) return { label: '已绑定 · Token 过期', color: '#d97706' }
+  return { label: '已绑定 · 待验证', color: '#6b7280' }
+})
+
+const displayedStatusMessage = computed(() => {
+  if (verifying.value) return '正在后台验证 Bangumi Token 有效期…'
+  return status.value.statusMessage || ''
+})
 
 const refreshCurrentUser = async () => {
   try {
@@ -66,7 +99,7 @@ const applyAvatarResult = (res, fallbackMessage) => {
 }
 
 const useBangumiAvatarNow = async () => {
-  if (!status.value.bound) {
+  if (!isBound.value) {
     showAppMessage('请先绑定 Bangumi 账号', 'warning')
     return
   }
@@ -140,22 +173,53 @@ const resetAvatarNow = async () => {
   }
 }
 
-const stateTone = computed(() => {
-  if (!status.value.bound) return { label: '未绑定', color: '#6b7280' }
-  if (status.value.tokenValid) return { label: '已绑定 · Token 有效', color: '#16a34a' }
-  if (status.value.tokenExpired) return { label: '已绑定 · Token 过期', color: '#d97706' }
-  return { label: '已绑定', color: '#6b7280' }
-})
+let verifySeq = 0
+let disposed = false
 
+/** 只读本地持久化的绑定状态，不访问 Bangumi，页面可立即渲染。 */
 const fetchStatus = async () => {
-  loading.value = true
+  statusLoading.value = true
   try {
     const res = await getBangumiAccountStatus()
+    if (!disposed && res?.code === 200 && res?.data) {
+      status.value = { ...createSeedStatus(userInfo.value), ...res.data }
+    }
+  } catch (e) {
+    // 保留本地种子信息渲染；不因为状态接口失败阻塞页面。
+    console.debug('获取 Bangumi 本地绑定状态失败:', e)
+  } finally {
+    if (!disposed) statusLoading.value = false
+  }
+}
+
+/** 异步验证 Token 有效期：不阻塞渲染，也不阻塞其它请求。 */
+const verifyTokenNow = async ({ silent = false } = {}) => {
+  if (verifying.value || !isBound.value) return
+  const seq = ++verifySeq
+  verifying.value = true
+  try {
+    const res = await verifyBangumiToken()
+    if (disposed || seq !== verifySeq) return
     if (res?.code === 200 && res?.data) {
-      status.value = res.data
-    } else showAppMessage(res?.msg || '获取绑定状态失败', 'error')
-  } catch (e) { showAppMessage(e.response?.data?.msg || '获取绑定状态失败', 'error') }
-  finally { loading.value = false }
+      status.value = { ...createSeedStatus(userInfo.value), ...res.data }
+      if (!silent) {
+        if (res.data.tokenValid) showAppMessage('Bangumi Token 有效', 'success')
+        else if (res.data.tokenExpired) showAppMessage('Bangumi Token 已过期或无效', 'warning')
+        else showAppMessage(res.msg || res.data.statusMessage || '暂时无法验证 Bangumi Token 状态', 'warning')
+      }
+    } else if (!silent) {
+      showAppMessage(res?.msg || '验证 Bangumi Token 失败', 'error')
+    }
+  } catch (e) {
+    if (disposed || seq !== verifySeq) return
+    if (!silent) {
+      showAppMessage(e.response?.data?.msg || '暂时无法验证 Bangumi Token 状态', 'error')
+    }
+  } finally {
+    if (!disposed && seq === verifySeq) {
+      verifying.value = false
+    }
+  }
 }
 
 const bindToken = async () => {
@@ -165,13 +229,18 @@ const bindToken = async () => {
   try {
     const res = await bindBangumiAccount({ accessToken: token })
     if (res?.code === 200 && res?.data) {
-      status.value = res.data
+      verifySeq++
+      verifying.value = false
+      status.value = { ...createSeedStatus(userInfo.value), ...res.data }
       tokenInput.value = ''
       showAppMessage('Bangumi 账号绑定成功', 'success')
       await refreshCurrentUser()
     } else showAppMessage(res?.msg || '绑定失败', 'error')
-  } catch (e) { showAppMessage(e.response?.data?.msg || '绑定失败', 'error') }
-  finally { binding.value = false }
+  } catch (e) {
+    showAppMessage(e.response?.data?.msg || '绑定失败', 'error')
+  } finally {
+    binding.value = false
+  }
 }
 
 const unbind = async () => {
@@ -184,20 +253,29 @@ const unbind = async () => {
   try {
     const res = await unbindBangumiAccount()
     if (res?.code === 200) {
-      status.value = {
-        bound: false, tokenValid: false, tokenExpired: false,
-        bangumiUserId: null, bangumiUsername: '', bangumiNickname: '',
-        profile: null, statusMessage: '未绑定 Bangumi 账号'
-      }
+      verifySeq++
+      verifying.value = false
+      status.value = createSeedStatus(null)
       showAppMessage('已解除 Bangumi 绑定', 'success')
+      await refreshCurrentUser()
     } else showAppMessage(res?.msg || '解除绑定失败', 'error')
-  } catch (e) { showAppMessage('解除绑定失败', 'error') }
-  finally { unbinding.value = false }
+  } catch (e) {
+    showAppMessage('解除绑定失败', 'error')
+  } finally {
+    unbinding.value = false
+  }
 }
 
 onMounted(() => {
-  fetchStatus()
+  // 页面立即用本地 userInfo 渲染；本地绑定状态与 Bangumi 校验都不参与首屏阻塞。
   refreshCurrentUser()
+  fetchStatus().then(() => {
+    if (!disposed && isBound.value) verifyTokenNow({ silent: true })
+  })
+})
+
+onBeforeUnmount(() => {
+  disposed = true
 })
 </script>
 
@@ -207,7 +285,7 @@ onMounted(() => {
       <h2><i class="mdi mdi-link-variant"></i> 账号绑定</h2>
     </div>
 
-    <div v-if="!loading" class="bind-card avatar-card">
+    <div class="bind-card avatar-card">
       <div class="bind-card-head">
         <div class="provider">
           <i class="mdi mdi-account-circle-outline provider-logo avatar-provider-icon"></i>
@@ -232,7 +310,7 @@ onMounted(() => {
           <div class="avatar-actions">
             <button
               class="btn btn-primary"
-              :disabled="avatarBusy || !status.bound"
+              :disabled="avatarBusy || !isBound"
               @click="useBangumiAvatarNow"
             >
               <i class="mdi mdi-account-circle"></i> 使用 Bangumi 头像
@@ -276,10 +354,8 @@ onMounted(() => {
       </div>
     </div>
 
-    <div v-if="loading" class="bind-skeleton"></div>
-
-    <!-- Bangumi 绑定 -->
-    <div v-else class="bind-card">
+    <!-- Bangumi 绑定：先用本地持久化信息渲染，验证 Token 有效期是异步动作 -->
+    <div class="bind-card">
       <div class="bind-card-head">
         <div class="provider">
           <img class="provider-logo" src="/bgmlogo.png" alt="Bangumi" />
@@ -295,21 +371,32 @@ onMounted(() => {
 
       <div class="bind-card-body">
         <!-- 已绑定 -->
-        <div v-if="status.bound" class="bound-info">
+        <div v-if="isBound" class="bound-info">
           <img v-if="avatar" :src="avatar" class="bgm-avatar" alt="" />
           <div class="bgm-info">
-            <div class="bgm-nickname">{{ status.bangumiNickname || status.bangumiUsername }}</div>
+            <div class="bgm-nickname">{{ status.bangumiNickname || status.bangumiUsername || 'Bangumi 用户' }}</div>
             <div class="bgm-username">
-              @{{ status.bangumiUsername }} · UID {{ status.bangumiUserId }}
+              <template v-if="status.bangumiUsername">@{{ status.bangumiUsername }}</template>
+              <template v-if="status.bangumiUserId"> · UID {{ status.bangumiUserId }}</template>
               <a v-if="status.profile?.url" :href="status.profile.url" target="_blank" rel="noopener">
                 <i class="mdi mdi-open-in-new"></i> 查看主页
               </a>
             </div>
-            <p v-if="status.statusMessage" class="bgm-status">{{ status.statusMessage }}</p>
+            <p v-if="displayedStatusMessage" class="bgm-status">{{ displayedStatusMessage }}</p>
           </div>
-          <button class="btn btn-danger" :disabled="unbinding" @click="unbind">
-            <i class="mdi mdi-link-off"></i> {{ unbinding ? '解除中...' : '解除绑定' }}
-          </button>
+          <div class="bgm-actions">
+            <button
+              class="btn btn-ghost"
+              :disabled="verifying || statusLoading"
+              @click="verifyTokenNow()"
+            >
+              <i class="mdi" :class="verifying ? 'mdi-loading mdi-spin' : 'mdi-shield-check-outline'"></i>
+              {{ verifying ? '验证中...' : '验证 Token 有效期' }}
+            </button>
+            <button class="btn btn-danger" :disabled="unbinding" @click="unbind">
+              <i class="mdi mdi-link-off"></i> {{ unbinding ? '解除中...' : '解除绑定' }}
+            </button>
+          </div>
         </div>
 
         <!-- 未绑定 -->
@@ -344,13 +431,6 @@ onMounted(() => {
 <style scoped>
 .binding-page { animation: in 0.35s ease-out; }
 @keyframes in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
-
-.bind-skeleton {
-  height: 240px; border-radius: 16px;
-  background: linear-gradient(135deg, var(--anime-bg-beige) 25%, var(--al-bg-beige-7) 50%, var(--anime-bg-beige) 75%);
-  background-size: 200% 100%;
-  animation: br-shim 1.4s ease-in-out infinite;
-}
 
 .bind-card {
   background: var(--al-bg); border: 1px solid var(--al-border-panel); border-radius: 16px;
@@ -407,6 +487,7 @@ onMounted(() => {
 .bgm-username a { color: var(--anime-accent-red); text-decoration: none; margin-left: 6px; }
 .bgm-username a:hover { text-decoration: underline; }
 .bgm-status { margin: 6px 0 0; font-size: 12px; color: var(--anime-text-secondary); }
+.bgm-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 .unbound-tip { margin: 0 0 16px; font-size: 13px; color: var(--anime-text-secondary); line-height: 1.6; }
 .token-row { display: flex; gap: 10px; }

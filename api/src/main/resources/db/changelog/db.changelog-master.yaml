@@ -87,6 +87,9 @@ databaseChangeLog:
   - include:
       file: common/db.changelog-v29-media-ignore.yaml
       relativeToChangelogFile: true
+  - include:
+      file: common/db.changelog-v30-auth-persistence-and-bangumi-cache.yaml
+      relativeToChangelogFile: true
   # Database-specific changelogs
   - include:
       file: h2/db.changelog-h2-init.yaml

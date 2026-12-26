@@ -8,21 +8,23 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import jakarta.servlet.http.HttpServletRequest;
-import cn.dev33.satoken.stp.SaTokenInfo;
 import cn.dev33.satoken.stp.StpUtil;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import xyz.ezsky.anilink.model.dto.LoginRequest;
+import xyz.ezsky.anilink.model.dto.RefreshTokenRequest;
 import xyz.ezsky.anilink.model.dto.RegisterRequest;
 import xyz.ezsky.anilink.model.dto.SendRegisterEmailCodeRequest;
 import xyz.ezsky.anilink.model.entity.User;
 import xyz.ezsky.anilink.model.vo.ApiResponseVO;
 import xyz.ezsky.anilink.model.vo.CaptchaVO;
 import xyz.ezsky.anilink.model.vo.UserInfoVO;
+import xyz.ezsky.anilink.service.AuthTokenService;
 import xyz.ezsky.anilink.service.AuthVerificationService;
 import xyz.ezsky.anilink.service.CaptchaService;
 import xyz.ezsky.anilink.service.UserService;
 
+import java.util.Map;
 import java.util.Optional;
 
 @RestController
@@ -39,9 +41,12 @@ public class AuthController {
     @Autowired
     private AuthVerificationService authVerificationService;
 
+    @Autowired
+    private AuthTokenService authTokenService;
+
     @PostMapping("login")
-    @Operation(summary = "登录", description = "登录并返回token")
-    public ApiResponseVO<SaTokenInfo> doLogin(@RequestBody LoginRequest loginRequest) {
+    @Operation(summary = "登录", description = "登录并返回 access token、refresh token 及各自的过期时间")
+    public ApiResponseVO<Map<String, Object>> doLogin(@RequestBody LoginRequest loginRequest) {
         String account = loginRequest.getAccountOrUsername();
         if (account == null || account.isBlank()) {
             return ApiResponseVO.fail(400, "请输入用户名或邮箱");
@@ -51,12 +56,40 @@ public class AuthController {
 
         if (userOpt.isPresent()) {
             User user = userOpt.get();
-            // 使用用户ID登录
-            StpUtil.login(user.getId());
-            return ApiResponseVO.success(StpUtil.getTokenInfo(), "登录成功");
+            // 使用用户ID登录：access token 按配置的短期 TTL 签发，refresh token 落库
+            AuthTokenService.AuthTokens tokens = authTokenService.issueForLogin(user.getId());
+            return ApiResponseVO.success(authTokenService.toResponseData(tokens), "登录成功");
         }
 
         return ApiResponseVO.fail(500, "用户名或密码错误");
+    }
+
+    @PostMapping("refresh")
+    @Operation(summary = "刷新访问令牌", description = "使用 refresh token 换取新的 access token；refresh token 的过期时间不延长")
+    public ApiResponseVO<Map<String, Object>> refresh(@RequestBody(required = false) RefreshTokenRequest request) {
+        try {
+            AuthTokenService.AuthTokens tokens = authTokenService.refresh(
+                    request == null ? null : request.getRefreshToken());
+            return ApiResponseVO.success(authTokenService.toResponseData(tokens), "刷新成功");
+        } catch (AuthTokenService.InvalidRefreshTokenException e) {
+            return ApiResponseVO.fail(401, e.getMessage());
+        }
+    }
+
+    @PostMapping("logout")
+    @Operation(summary = "退出登录", description = "撤销当前 access token 与提交的 refresh token")
+    public ApiResponseVO<String> logout(@RequestBody(required = false) RefreshTokenRequest request) {
+        try {
+            if (StpUtil.isLogin()) {
+                StpUtil.logout();
+            }
+        } catch (Exception ignored) {
+            // access token 已失效时仍要继续撤销 refresh token
+        }
+        if (request != null) {
+            authTokenService.revoke(request.getRefreshToken());
+        }
+        return ApiResponseVO.success("ok", "已退出登录");
     }
 
     @GetMapping("captcha")

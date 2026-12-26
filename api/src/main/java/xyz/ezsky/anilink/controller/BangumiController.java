@@ -9,6 +9,9 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.Map;
 
 import lombok.extern.log4j.Log4j2;
@@ -107,20 +110,18 @@ public class BangumiController {
 
     @SaCheckLogin
     @GetMapping("/account/status")
-    @Operation(summary = "获取当前用户 Bangumi 绑定状态", description = "验证当前已绑定 token 是否有效，并返回 Bangumi 用户信息")
+    @Operation(summary = "获取当前用户 Bangumi 绑定状态（本地缓存）", description = "立即返回本地持久化的绑定资料与上次验证结果，不等待 Bangumi 响应；需要实时校验请调用 /account/verify")
     public ApiResponseVO<BangumiBindingStatusVO> getCurrentBindingStatus() {
+        return ApiResponseVO.success(buildPersistedBindingStatus(getCurrentUser(), null));
+    }
+
+    @SaCheckLogin
+    @PostMapping("/account/verify")
+    @Operation(summary = "验证当前 Bangumi Token 有效性", description = "实时调用 Bangumi /v0/me 校验 token，并更新本地持久化的资料与有效性状态")
+    public ApiResponseVO<BangumiBindingStatusVO> verifyBangumiToken() {
         User user = getCurrentUser();
         if (!StringUtils.hasText(user.getBangumiAccessToken())) {
-            return ApiResponseVO.success(new BangumiBindingStatusVO(
-                    false,
-                    false,
-                    false,
-                    user.getBangumiUserId(),
-                    user.getBangumiUsername(),
-                    user.getBangumiNickname(),
-                    null,
-                    "未绑定 Bangumi 账号"
-            ));
+            return ApiResponseVO.success(buildPersistedBindingStatus(user, null));
         }
 
         ResponseEntity<String> response = bangumiApiService.getMe(user.getBangumiAccessToken());
@@ -128,7 +129,7 @@ public class BangumiController {
             try {
                 JsonNode profile = objectMapper.readTree(response.getBody());
                 syncBangumiBinding(user.getId(), profile, user.getBangumiAccessToken());
-                return ApiResponseVO.success(buildBindingStatusVO(profile, true, false, "Bangumi Token 有效"));
+                return ApiResponseVO.success(buildPersistedBindingStatus(getCurrentUser(), "Bangumi Token 有效"));
             } catch (JsonProcessingException e) {
                 log.error("Failed to parse Bangumi /v0/me response for userId={}", user.getId(), e);
                 return ApiResponseVO.fail(500, "Bangumi 用户信息解析失败");
@@ -136,28 +137,11 @@ public class BangumiController {
         }
 
         if (response.getStatusCode().value() == 401) {
-            return ApiResponseVO.success(new BangumiBindingStatusVO(
-                    true,
-                    false,
-                    true,
-                    user.getBangumiUserId(),
-                    user.getBangumiUsername(),
-                    user.getBangumiNickname(),
-                    null,
-                    "Bangumi Token 已过期或无效"
-            ));
+            userService.updateBangumiTokenValidity(user.getId(), false);
+            return ApiResponseVO.success(buildPersistedBindingStatus(getCurrentUser(), "Bangumi Token 已过期或无效"));
         }
 
-        return ApiResponseVO.success(new BangumiBindingStatusVO(
-                true,
-                false,
-                false,
-                user.getBangumiUserId(),
-                user.getBangumiUsername(),
-                user.getBangumiNickname(),
-                null,
-                "暂时无法验证 Bangumi Token 状态"
-        ));
+        return ApiResponseVO.success(buildPersistedBindingStatus(user, "暂时无法验证 Bangumi Token 状态"));
     }
 
     @SaCheckLogin
@@ -179,7 +163,7 @@ public class BangumiController {
         try {
             JsonNode profile = objectMapper.readTree(response.getBody());
             syncBangumiBinding(getCurrentUserId(), profile, request.getAccessToken().trim());
-            return ApiResponseVO.success(buildBindingStatusVO(profile, true, false, "绑定成功"), "绑定成功");
+            return ApiResponseVO.success(buildPersistedBindingStatus(getCurrentUser(), "绑定成功"), "绑定成功");
         } catch (JsonProcessingException e) {
             log.error("Failed to parse Bangumi binding response", e);
             return ApiResponseVO.fail(500, "Bangumi 用户信息解析失败");
@@ -340,21 +324,68 @@ public class BangumiController {
                 break;
             }
         }
-        userService.bindBangumiAccount(userId, accessToken, bangumiUserId, username, nickname, avatarUrl);
+        userService.bindBangumiAccount(userId, accessToken, bangumiUserId, username, nickname, avatarUrl,
+                profile.toString());
     }
 
-    private BangumiBindingStatusVO buildBindingStatusVO(JsonNode profile, boolean tokenValid, boolean tokenExpired, String message)
-            throws JsonProcessingException {
+    private BangumiBindingStatusVO buildPersistedBindingStatus(User user, String messageOverride) {
+        if (!StringUtils.hasText(user.getBangumiAccessToken())) {
+            return new BangumiBindingStatusVO(
+                    false,
+                    false,
+                    false,
+                    user.getBangumiUserId(),
+                    user.getBangumiUsername(),
+                    user.getBangumiNickname(),
+                    null,
+                    messageOverride != null ? messageOverride : "未绑定 Bangumi 账号",
+                    null
+            );
+        }
+
+        Boolean validity = user.getBangumiTokenValid();
+        boolean tokenValid = Boolean.TRUE.equals(validity);
+        boolean tokenExpired = Boolean.FALSE.equals(validity);
+        Object profile = null;
+        if (StringUtils.hasText(user.getBangumiProfileJson())) {
+            try {
+                profile = objectMapper.readValue(user.getBangumiProfileJson(), Object.class);
+            } catch (Exception e) {
+                log.warn("Failed to parse persisted Bangumi profile JSON for userId={}", user.getId(), e);
+            }
+        }
+        LocalDateTime checkedAt = user.getBangumiTokenCheckedAt();
+        long checkedAtMillis = checkedAt == null
+                ? 0L
+                : checkedAt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        String message;
+        if (messageOverride != null) {
+            message = messageOverride;
+        } else if (validity == null) {
+            message = "已绑定，Token 有效期尚未验证";
+        } else if (tokenValid) {
+            message = "Bangumi Token 有效（上次验证：" + formatCheckTime(checkedAt) + "）";
+        } else {
+            message = "Bangumi Token 已过期或无效（上次验证：" + formatCheckTime(checkedAt) + "）";
+        }
         return new BangumiBindingStatusVO(
                 true,
                 tokenValid,
                 tokenExpired,
-                profile.path("id").isIntegralNumber() ? profile.path("id").asLong() : null,
-                profile.path("username").asText(null),
-                profile.path("nickname").asText(null),
-                objectMapper.readValue(profile.toString(), Object.class),
-                message
+                user.getBangumiUserId(),
+                user.getBangumiUsername(),
+                user.getBangumiNickname(),
+                profile,
+                message,
+                checkedAt == null ? null : checkedAtMillis
         );
+    }
+
+    private static String formatCheckTime(LocalDateTime checkedAt) {
+        if (checkedAt == null) {
+            return "未知";
+        }
+        return checkedAt.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
     }
 
     private boolean isEmptyCollectionRequest(UpdateBangumiCollectionRequest request) {

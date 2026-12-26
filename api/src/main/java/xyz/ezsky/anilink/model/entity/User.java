@@ -48,6 +48,18 @@ public class User {
     @Column(name = "bangumi_user_id")
     private Long bangumiUserId;
 
+    /** Bangumi /v0/me 返回的用户资料 JSON（头像、主页地址等），绑定或验证成功时持久化。 */
+    @Column(name = "bangumi_profile_json", columnDefinition = "TEXT")
+    private String bangumiProfileJson;
+
+    /** 最近一次验证结果：true 有效 / false 过期或无效 / null 尚未验证。 */
+    @Column(name = "bangumi_token_valid")
+    private Boolean bangumiTokenValid;
+
+    /** 最近一次验证时间。 */
+    @Column(name = "bangumi_token_checked_at")
+    private LocalDateTime bangumiTokenCheckedAt;
+
     /**
      * 当前头像地址：外部 URL（Bangumi/QQ）或本站上传头像端点。
      */

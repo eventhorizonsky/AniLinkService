@@ -5,10 +5,10 @@ import { useTheme } from '../composables/useTheme'
 import { useAuth } from '../composables/useAuth'
 import { useIsMobile } from '../composables/useIsMobile'
 import { isSuperAdmin as checkSuperAdmin } from '../utils/constants'
-import { getCurrentUser } from '../api/auth'
+import { getCurrentUser, logoutAuth } from '../api/auth'
 
 const { isDark } = useTheme()
-const { userInfo, setUserInfo, clearAuth } = useAuth()
+const { userInfo, refreshToken, setUserInfo, clearAuth } = useAuth()
 
 const router = useRouter()
 
@@ -84,7 +84,6 @@ const fetchUserInfo = async () => {
     }
   } catch (error) {
     console.error('获取用户信息失败:', error)
-    handleLogout()
   }
 }
 
@@ -97,7 +96,9 @@ const checkLoginStatus = () => {
 }
 
 const handleLogout = () => {
+  const rt = refreshToken.value
   clearAuth()
+  if (rt) logoutAuth(rt).catch(() => {})
   router.push('/')
 }
 
