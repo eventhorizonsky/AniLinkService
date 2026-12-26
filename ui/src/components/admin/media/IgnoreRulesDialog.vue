@@ -51,6 +51,10 @@ const previewLoading = ref(false)
 const preview = ref(null)
 const togglingRuleId = ref('')
 const deletingRuleId = ref('')
+const rulePreviewDialog = ref(false)
+const rulePreviewLoading = ref(false)
+const rulePreviewTarget = ref(null)
+const rulePreviewResult = ref(null)
 
 const form = ref({
   libraryId: '',
@@ -73,6 +77,20 @@ const patternHint = computed(() => {
     return '相对媒体库根目录的目录路径，例如：番剧名/SPs'
   }
   return '相对媒体库根目录的文件路径，例如：番剧名/SPs/01.mkv'
+})
+
+const rulePreviewSummary = computed(() => {
+  const target = rulePreviewTarget.value
+  const result = rulePreviewResult.value
+  if (!target || !result) return ''
+  const count = Number(result.matchedCount ?? 0)
+  if (target.effect === 'INCLUDE') {
+    return `模式匹配到 ${count} 个已入库文件，启用后将作为“取消忽略”例外`
+  }
+  if (target.enabled === false) {
+    return `启用后预计会忽略 ${count} 个已入库文件`
+  }
+  return `当前规则匹配到 ${count} 个已入库文件`
 })
 
 const loadRules = async () => {
@@ -196,6 +214,30 @@ const removeRule = async (rule) => {
   }
 }
 
+const previewExistingRule = async (rule) => {
+  rulePreviewTarget.value = rule
+  rulePreviewResult.value = null
+  rulePreviewDialog.value = true
+  rulePreviewLoading.value = true
+  try {
+    const res = await previewIgnoreRule({
+      libraryId: rule.libraryId ?? null,
+      ruleType: rule.ruleType,
+      effect: 'IGNORE',
+      pattern: rule.pattern
+    })
+    if (res?.code === 200) {
+      rulePreviewResult.value = res.data || { matchedCount: 0, samplePaths: [] }
+    } else {
+      rulePreviewResult.value = { error: res?.msg || '预览失败' }
+    }
+  } catch (error) {
+    rulePreviewResult.value = { error: error.response?.data?.msg || error.message || '预览失败' }
+  } finally {
+    rulePreviewLoading.value = false
+  }
+}
+
 const effectLabel = (effect) => (effect === 'INCLUDE' ? '取消忽略例外' : '忽略')
 
 watch(
@@ -204,6 +246,8 @@ watch(
     if (opened) {
       preview.value = null
       loadRules()
+    } else {
+      rulePreviewDialog.value = false
     }
   }
 )
@@ -357,6 +401,16 @@ watch(
                 </span>
                 <span v-if="rule.remark" class="text-caption text-grey">· {{ rule.remark }}</span>
                 <v-spacer />
+                <v-btn
+                  size="x-small"
+                  color="info"
+                  variant="tonal"
+                  :loading="rulePreviewLoading && rulePreviewTarget?.id === rule.id"
+                  @click="previewExistingRule(rule)"
+                >
+                  <v-icon start size="small">mdi-eye-outline</v-icon>
+                  预览
+                </v-btn>
                 <v-switch
                   :model-value="rule.enabled"
                   :loading="togglingRuleId === rule.id"
@@ -381,10 +435,90 @@ watch(
       </v-card-text>
     </v-card>
   </v-dialog>
+
+  <!-- 现有规则预览（启用前先查看命中文件） -->
+  <v-dialog v-model="rulePreviewDialog" max-width="760" scrollable>
+    <v-card>
+      <v-toolbar color="primary" flat>
+        <v-toolbar-title class="text-white">规则预览</v-toolbar-title>
+        <v-spacer />
+        <v-btn icon="mdi-close" color="white" @click="rulePreviewDialog = false" />
+      </v-toolbar>
+      <v-card-text v-if="rulePreviewTarget" class="pa-4">
+        <div class="d-flex flex-wrap align-center ga-2 mb-3">
+          <v-chip size="small" :color="rulePreviewTarget.effect === 'INCLUDE' ? 'success' : 'grey'" label>
+            {{ effectLabel(rulePreviewTarget.effect) }}
+          </v-chip>
+          <v-chip size="small" variant="tonal" label>
+            {{ ruleTypeLabels[rulePreviewTarget.ruleType] || rulePreviewTarget.ruleType }}
+          </v-chip>
+          <span class="font-monospace text-body-2" style="word-break: break-all;">{{ rulePreviewTarget.pattern }}</span>
+          <span class="text-caption text-grey">
+            {{ rulePreviewTarget.libraryName || (rulePreviewTarget.libraryId ? `媒体库 #${rulePreviewTarget.libraryId}` : '全部媒体库') }}
+          </span>
+        </div>
+
+        <div v-if="rulePreviewLoading" class="d-flex align-center ga-2 py-6">
+          <v-progress-circular indeterminate size="20" width="2" color="primary" />
+          <span class="text-body-2">正在统计已入库文件...</span>
+        </div>
+
+        <template v-else-if="rulePreviewResult">
+          <v-alert v-if="rulePreviewResult.error" type="error" variant="tonal" density="compact">
+            {{ rulePreviewResult.error }}
+          </v-alert>
+          <template v-else>
+            <v-alert
+              :type="Number(rulePreviewResult.matchedCount) > 0 ? (rulePreviewTarget.effect === 'INCLUDE' ? 'info' : 'warning') : 'success'"
+              variant="tonal"
+              density="compact"
+            >
+              {{ rulePreviewSummary }}
+            </v-alert>
+            <div v-if="rulePreviewResult.samplePaths && rulePreviewResult.samplePaths.length" class="mt-3">
+              <div class="text-caption text-grey mb-1">命中样例（最多显示 20 条）</div>
+              <v-list density="compact" border rounded class="preview-list">
+                <v-list-item v-for="(sample, index) in rulePreviewResult.samplePaths" :key="index">
+                  <v-list-item-title class="text-caption" style="word-break: break-all;">{{ sample }}</v-list-item-title>
+                </v-list-item>
+              </v-list>
+            </div>
+            <div v-else-if="Number(rulePreviewResult.matchedCount) === 0" class="text-body-2 text-grey mt-3">
+              当前已入库文件中没有命中项。
+            </div>
+          </template>
+        </template>
+
+        <v-alert
+          v-if="rulePreviewTarget.enabled === false"
+          type="info"
+          variant="tonal"
+          density="compact"
+          class="mt-3"
+        >
+          该规则当前为停用状态，以上只是按此规则单独计算的结果；打开右侧开关后才会真正生效。
+        </v-alert>
+
+        <div class="text-caption text-grey mt-3">
+          预览只统计当前已入库的文件，最多返回 20 条样例路径；未扫描入库的文件不会显示。
+        </div>
+      </v-card-text>
+      <v-divider />
+      <v-card-actions class="pa-4">
+        <v-spacer />
+        <v-btn color="primary" variant="text" @click="rulePreviewDialog = false">关闭</v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
 </template>
 
 <style scoped>
 .font-monospace {
   font-family: 'Courier New', monospace;
+}
+
+.preview-list {
+  max-height: 320px;
+  overflow-y: auto;
 }
 </style>

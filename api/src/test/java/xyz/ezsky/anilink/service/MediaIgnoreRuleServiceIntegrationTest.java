@@ -13,6 +13,7 @@ import xyz.ezsky.anilink.model.entity.MediaLibrary;
 import xyz.ezsky.anilink.model.dto.MediaFileDTO;
 import xyz.ezsky.anilink.model.vo.BatchActionResultVO;
 import xyz.ezsky.anilink.model.vo.MediaIgnoreRuleVO;
+import xyz.ezsky.anilink.model.vo.MediaIgnoreRulePreviewVO;
 import xyz.ezsky.anilink.model.vo.PageVO;
 import xyz.ezsky.anilink.repository.MediaFileRepository;
 import xyz.ezsky.anilink.repository.MediaIgnoreRuleRepository;
@@ -235,5 +236,27 @@ class MediaIgnoreRuleServiceIntegrationTest {
         });
         assertThat(defaults).extracting(MediaIgnoreRule::getPattern)
                 .contains("*NCOP*", "*NCED*", "*PV*", "*CM*", "*Menu*", "*特典*", "**/SPs/**");
+    }
+
+    @Test
+    void previewExistingPatternReportsMatchesAndSamplePathsWithoutChangingState() throws IOException {
+        MediaLibrary library = createLibrary();
+        MediaFile nc = createFile(library, "Show/NCOP01.mkv", MatchStatus.MATCHED);
+        MediaFile episode = createFile(library, "Show/01.mkv", MatchStatus.MATCHED);
+
+        MediaIgnoreRuleRequest request = new MediaIgnoreRuleRequest();
+        request.setRuleType(MediaIgnoreRule.RuleType.GLOB);
+        request.setEffect(MediaIgnoreRule.RuleEffect.IGNORE);
+        request.setPattern("*NCOP*");
+        MediaIgnoreRulePreviewVO preview = ignoreRuleService.previewRule(request);
+
+        assertThat(preview.getMatchedCount()).isEqualTo(1);
+        assertThat(preview.getSamplePaths()).hasSize(1);
+        assertThat(preview.getSamplePaths().get(0)).contains("Show/NCOP01.mkv");
+        // 预览不写库，文件状态保持不变
+        assertThat(mediaFileRepository.findById(nc.getId()).orElseThrow().getMatchStatus())
+                .isEqualTo(MatchStatus.MATCHED);
+        assertThat(mediaFileRepository.findById(episode.getId()).orElseThrow().getMatchStatus())
+                .isEqualTo(MatchStatus.MATCHED);
     }
 }
