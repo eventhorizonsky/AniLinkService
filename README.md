@@ -25,8 +25,6 @@ AniLinkService 适合这类场景：
 如果你只有一台电脑或手机，希望直接开箱即用，弹弹官方客户端通常会更合适：
 https://www.dandanplay.com/
 
-
-
 ## 界面预览
 
 <table>
@@ -88,6 +86,34 @@ https://www.dandanplay.com/
       <img src="doc/img/README/profile.jpg" alt="个人中心" />
       <br />
       <sub>个人中心：账号、设置与多端信息</sub>
+    </td>
+  </tr>
+</table>
+
+
+
+## 官方客户端
+
+[AniLinkPlayer](https://github.com/eventhorizonsky/AniLinkPlayer) 是 AniLinkService 的官方 Flutter 媒体客户端，提供 Android、Windows、macOS 与 Linux 支持，另有可自行签名安装的 iOS 构建。连接自建的 AniLinkService 后，即可在手机、平板和桌面端原生播放：支持硬件解码、ASS/SSA 字幕、弹幕渲染与发送、手势控制、离线缓存和多服务器切换，并与服务端账号、追番及观看历史打通。
+
+首次启动时按引导填写服务器地址、端口与 AniLink 账号即可连接。
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="doc/img/README/player/home.png" alt="AniLinkPlayer 首页" width="220" />
+      <br />
+      <sub>首页：继续观看、热播榜与新番榜</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="doc/img/README/player/profile.png" alt="AniLinkPlayer 我的" width="220" />
+      <br />
+      <sub>我的：账号、Bangumi 绑定、观看历史与下载管理</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="doc/img/README/player/detail.png" alt="AniLinkPlayer 番剧详情" width="220" />
+      <br />
+      <sub>番剧详情：选集、追番状态与续播入口</sub>
     </td>
   </tr>
 </table>
