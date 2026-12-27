@@ -19,6 +19,8 @@ public interface ResourceDownloadTaskRepository extends BaseRepository<ResourceD
 
     boolean existsByMagnet(String magnet);
 
+    List<ResourceDownloadTask> findByMagnetAndStatusIn(String magnet, List<ResourceDownloadTask.DownloadStatus> statuses);
+
     /*
      * 注意：:keyword 必须显式 CAST(... AS string)。
      * Hibernate 6 只在 IS NULL 与函数实参位置使用该参数，两者都不约束类型，于是参数被推断为

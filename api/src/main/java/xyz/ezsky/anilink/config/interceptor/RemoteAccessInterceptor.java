@@ -7,21 +7,15 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 import xyz.ezsky.anilink.model.entity.User;
 import xyz.ezsky.anilink.repository.UserRepository;
+import xyz.ezsky.anilink.service.RoleLevels;
 import xyz.ezsky.anilink.service.RoleInterfaceImpl;
 import xyz.ezsky.anilink.service.SiteConfigService;
 
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 
 @Component
 public class RemoteAccessInterceptor implements HandlerInterceptor {
-
-    private static final Map<String, Integer> ROLE_LEVEL = Map.of(
-            "user", 1,
-            "admin", 2,
-            "super-admin", 3
-    );
 
     @Autowired
     private SiteConfigService siteConfigService;
@@ -91,27 +85,6 @@ public class RemoteAccessInterceptor implements HandlerInterceptor {
     }
 
     private boolean hasSufficientRole(List<String> userRoles, String requiredRole) {
-        if (userRoles == null || userRoles.isEmpty()) {
-            return false;
-        }
-
-        String normalizedRequiredRole = requiredRole == null || requiredRole.isBlank() ? "user" : requiredRole.trim();
-        Integer requiredLevel = ROLE_LEVEL.get(normalizedRequiredRole);
-
-        // 未知角色配置时回退为精确匹配
-        if (requiredLevel == null) {
-            return userRoles.contains(normalizedRequiredRole);
-        }
-
-        for (String role : userRoles) {
-            Integer level = ROLE_LEVEL.get(role);
-            if (level != null && level >= requiredLevel) {
-                return true;
-            }
-            if (normalizedRequiredRole.equals(role)) {
-                return true;
-            }
-        }
-        return false;
+        return RoleLevels.hasAtLeast(userRoles, requiredRole);
     }
 }

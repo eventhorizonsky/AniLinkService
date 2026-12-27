@@ -45,6 +45,12 @@ public class AnimeFollowService {
 
     @Autowired
     private AnimeService animeService;
+
+    @Autowired
+    private xyz.ezsky.anilink.service.bangumi.BangumiImageUrlService bangumiImageUrlService;
+
+    @Autowired
+    private AutoFillService autoFillService;
     
     /**
      * 添加追番
@@ -74,10 +80,13 @@ public class AnimeFollowService {
 
         AnimeFollow saved = animeFollowRepository.save(follow);
         log.info("User {} followed anime {}", userId, dto.getAnimeId());
+        autoFillService.onFollowChanged(userId, dto.getAnimeId());
         // 异步同步到 Bangumi
         bangumiSyncService.syncFollowStatusToBangumi(userId, dto.getAnimeId(),
                 dto.getStatus() != null ? dto.getStatus() : "wish");
-        return convertToVO(saved);
+        AnimeFollowVO vo = convertToVO(saved);
+        applyAutoFillHint(vo, userId, saved.getAnimeId(), saved.getStatus());
+        return vo;
     }
     
     /**
@@ -91,6 +100,7 @@ public class AnimeFollowService {
             Long bangumiSubjectId = follow.get().getBangumiSubjectId();
             animeFollowRepository.delete(follow.get());
             log.info("User {} unfollowed anime {}", userId, animeId);
+            autoFillService.onFollowChanged(userId, animeId);
             // 异步同步到 Bangumi：官方接口无删除收藏操作，降级为标记"抛弃"
             bangumiSyncService.syncUnfollowToBangumi(userId, animeId, bangumiSubjectId);
             return true;
@@ -186,6 +196,19 @@ public class AnimeFollowService {
         Optional<AnimeFollow> follow = animeFollowRepository.findByUserIdAndAnimeId(userId, animeId);
         return follow.map(this::convertToVO).orElse(null);
     }
+
+    /**
+     * 按 Bangumi subjectId 查询追番详情，供仅关联 Bangumi、没有本地 animeId 的详情页使用。
+     */
+    public AnimeFollowVO getFollowDetailByBangumiSubject(Long userId, Long bangumiSubjectId) {
+        if (bangumiSubjectId == null) {
+            return null;
+        }
+        return animeFollowRepository
+                .findFirstByUserIdAndBangumiSubjectIdOrderByUpdatedAtDesc(userId, bangumiSubjectId)
+                .map(this::convertToVO)
+                .orElse(null);
+    }
     
     /**
      * 检查用户是否追番过某个番剧
@@ -205,9 +228,12 @@ public class AnimeFollowService {
             entity.setStatus(status);
             entity.setUpdatedAt(LocalDateTime.now());
             AnimeFollow saved = animeFollowRepository.save(entity);
+            autoFillService.onFollowChanged(userId, animeId);
             // 异步同步到 Bangumi
             bangumiSyncService.syncFollowStatusToBangumi(userId, animeId, status);
-            return convertToVO(saved);
+            AnimeFollowVO vo = convertToVO(saved);
+            applyAutoFillHint(vo, userId, animeId, status);
+            return vo;
         }
         return null;
     }
@@ -307,7 +333,9 @@ public class AnimeFollowService {
         // 双向关联：把追番上的 Bangumi subjectId 回写到本地番剧记录，便于后续同步匹配
         animeService.attachBangumiSubjectId(animeId, follow.getBangumiSubjectId());
         follow.setUpdatedAt(LocalDateTime.now());
-        return convertToVO(animeFollowRepository.save(follow));
+        AnimeFollow saved = animeFollowRepository.save(follow);
+        autoFillService.onFollowChanged(userId, animeId);
+        return convertToVO(saved);
     }
 
     /**
@@ -343,6 +371,27 @@ public class AnimeFollowService {
     private AnimeFollowVO convertToVO(AnimeFollow follow) {
         AnimeFollowVO vo = new AnimeFollowVO();
         BeanUtils.copyProperties(follow, vo);
+        // DB 只存上游原始封面地址；下发时按当前 Bangumi 图片方案映射
+        vo.setImageUrl(bangumiImageUrlService.toClientUrl(follow.getImageUrl()));
         return vo;
+    }
+
+    private void applyAutoFillHint(AnimeFollowVO vo, Long userId, Long animeId, String status) {
+        if (vo == null) {
+            return;
+        }
+        try {
+            Map<String, Object> hint = autoFillService.getFollowAutoFillHint(userId, animeId, status);
+            if (hint != null && Boolean.TRUE.equals(hint.get("triggered"))) {
+                vo.setAutoFillTriggered(true);
+                vo.setAutoFillMessage(hint.get("message") == null ? null : String.valueOf(hint.get("message")));
+            } else {
+                vo.setAutoFillTriggered(false);
+            }
+        } catch (Exception e) {
+            // 提示属于追番成功后的增强信息，失败不能影响追番本身。
+            log.warn("Failed to build auto-fill follow hint for user {} anime {}: {}", userId, animeId, e.getMessage());
+            vo.setAutoFillTriggered(false);
+        }
     }
 }

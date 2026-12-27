@@ -132,6 +132,22 @@ public class AnimeFollowController {
         }
         return ApiResponseVO.success(result);
     }
+
+    /**
+     * 按 Bangumi subjectId 获取追番详情（无本地 animeId 的详情页使用）。
+     */
+    @Operation(summary = "按 Bangumi 条目获取追番详情", description = "获取当前用户对某个 Bangumi 条目的追番详情")
+    @GetMapping("/bangumi/{subjectId}")
+    public ApiResponseVO<AnimeFollowVO> getFollowDetailByBangumiSubject(
+            @Parameter(description = "Bangumi subject ID", required = true)
+            @PathVariable Long subjectId) {
+        Long userId = StpUtil.getLoginIdAsLong();
+        AnimeFollowVO result = animeFollowService.getFollowDetailByBangumiSubject(userId, subjectId);
+        if (result == null) {
+            return ApiResponseVO.fail(404, "追番记录不存在");
+        }
+        return ApiResponseVO.success(result);
+    }
     
     /**
      * 检查是否追番

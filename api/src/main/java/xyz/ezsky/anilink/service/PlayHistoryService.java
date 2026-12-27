@@ -35,6 +35,9 @@ public class PlayHistoryService {
 
     @Autowired
     private AnimeRepository animeRepository;
+
+    @Autowired
+    private xyz.ezsky.anilink.service.bangumi.BangumiImageUrlService bangumiImageUrlService;
     
     /**
      * 更新播放进度
@@ -166,7 +169,7 @@ public class PlayHistoryService {
             return;
         }
         animeRepository.findByAnimeId(vo.getAnimeId())
-                .ifPresent(anime -> vo.setImageUrl(anime.getImageUrl()));
+                .ifPresent(anime -> vo.setImageUrl(bangumiImageUrlService.toClientUrl(anime.getImageUrl())));
     }
 
     /**
@@ -185,6 +188,7 @@ public class PlayHistoryService {
         }
         Map<Long, String> imageMap = animeRepository.findByAnimeIdIn(animeIds).stream()
                 .collect(Collectors.toMap(Anime::getAnimeId, Anime::getImageUrl, (a, b) -> a));
-        vos.forEach(vo -> vo.setImageUrl(imageMap.getOrDefault(vo.getAnimeId(), null)));
+        vos.forEach(vo -> vo.setImageUrl(
+                bangumiImageUrlService.toClientUrl(imageMap.getOrDefault(vo.getAnimeId(), null))));
     }
 }

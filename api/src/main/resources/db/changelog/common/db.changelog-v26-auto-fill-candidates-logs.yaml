@@ -1,0 +1,217 @@
+databaseChangeLog:
+  - changeSet:
+      id: v26-create-auto-fill-candidate
+      author: anilink
+      changes:
+        - createTable:
+            tableName: auto_fill_candidate
+            columns:
+              - column:
+                  name: id
+                  type: BIGINT
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: target_id
+                  type: BIGINT
+                  constraints:
+                    nullable: false
+              - column:
+                  name: infohash
+                  type: VARCHAR(64)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: title
+                  type: VARCHAR(600)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: magnet
+                  type: TEXT
+                  constraints:
+                    nullable: false
+              - column:
+                  name: page_url
+                  type: VARCHAR(1200)
+              - column:
+                  name: file_size
+                  type: VARCHAR(120)
+              - column:
+                  name: publish_date
+                  type: VARCHAR(64)
+              - column:
+                  name: subgroup_name
+                  type: VARCHAR(255)
+              - column:
+                  name: type_name
+                  type: VARCHAR(255)
+              - column:
+                  name: eligible
+                  type: BOOLEAN
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false
+              - column:
+                  name: reject_reason
+                  type: VARCHAR(255)
+              - column:
+                  name: score
+                  type: INT
+              - column:
+                  name: resolution
+                  type: INT
+              - column:
+                  name: languages
+                  type: VARCHAR(255)
+              - column:
+                  name: modes
+                  type: VARCHAR(255)
+              - column:
+                  name: matched_episodes
+                  type: TEXT
+              - column:
+                  name: planned_episodes
+                  type: TEXT
+              - column:
+                  name: full_season
+                  type: BOOLEAN
+              - column:
+                  name: rank_no
+                  type: INT
+              - column:
+                  name: active
+                  type: BOOLEAN
+                  defaultValueBoolean: true
+                  constraints:
+                    nullable: false
+              - column:
+                  name: last_seen_at
+                  type: TIMESTAMP
+              - column:
+                  name: created_at
+                  type: TIMESTAMP
+                  defaultValueComputed: CURRENT_TIMESTAMP
+                  constraints:
+                    nullable: false
+              - column:
+                  name: updated_at
+                  type: TIMESTAMP
+                  defaultValueComputed: CURRENT_TIMESTAMP
+                  constraints:
+                    nullable: false
+        - addUniqueConstraint:
+            tableName: auto_fill_candidate
+            columnNames: target_id, infohash
+            constraintName: uk_auto_fill_candidate_target_hash
+        - createIndex:
+            tableName: auto_fill_candidate
+            indexName: idx_auto_fill_candidate_target
+            columns:
+              - column:
+                  name: target_id
+        - createIndex:
+            tableName: auto_fill_candidate
+            indexName: idx_auto_fill_candidate_target_active
+            columns:
+              - column:
+                  name: target_id
+              - column:
+                  name: active
+        - createIndex:
+            tableName: auto_fill_candidate
+            indexName: idx_auto_fill_candidate_target_rank
+            columns:
+              - column:
+                  name: target_id
+              - column:
+                  name: rank_no
+
+  - changeSet:
+      id: v26-create-auto-fill-log
+      author: anilink
+      changes:
+        - createTable:
+            tableName: auto_fill_log
+            columns:
+              - column:
+                  name: id
+                  type: BIGINT
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: target_id
+                  type: BIGINT
+                  constraints:
+                    nullable: false
+              - column:
+                  name: attempt_id
+                  type: BIGINT
+              - column:
+                  name: log_level
+                  type: VARCHAR(16)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: event_type
+                  type: VARCHAR(64)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: message
+                  type: TEXT
+              - column:
+                  name: detail
+                  type: TEXT
+              - column:
+                  name: created_at
+                  type: TIMESTAMP
+                  defaultValueComputed: CURRENT_TIMESTAMP
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: auto_fill_log
+            indexName: idx_auto_fill_log_target
+            columns:
+              - column:
+                  name: target_id
+        - createIndex:
+            tableName: auto_fill_log
+            indexName: idx_auto_fill_log_attempt
+            columns:
+              - column:
+                  name: attempt_id
+        - createIndex:
+            tableName: auto_fill_log
+            indexName: idx_auto_fill_log_target_created
+            columns:
+              - column:
+                  name: target_id
+              - column:
+                  name: created_at
+
+  - changeSet:
+      id: v26-auto-fill-attempt-history
+      author: anilink
+      changes:
+        - dropUniqueConstraint:
+            tableName: auto_fill_attempt
+            constraintName: uk_auto_fill_attempt_target_hash
+        - createIndex:
+            tableName: auto_fill_attempt
+            indexName: idx_auto_fill_attempt_target_hash
+            columns:
+              - column:
+                  name: target_id
+              - column:
+                  name: infohash
+        - addColumn:
+            tableName: auto_fill_attempt
+            columns:
+              - column:
+                  name: type_name
+                  type: VARCHAR(255)

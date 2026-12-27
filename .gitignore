@@ -43,3 +43,13 @@ swagger.json
 ### scratch ###
 temp/
 poc/
+.tmp/
+
+### ECH helper build output ###
+ech-helper/target/
+
+### dev run logs ###
+tmp-app*.log
+
+### dev server logs ###
+tmp-ui*.log

@@ -1,0 +1,66 @@
+databaseChangeLog:
+  - changeSet:
+      id: v29-create-media-ignore-rule
+      author: anilink
+      changes:
+        - createTable:
+            tableName: media_ignore_rule
+            columns:
+              - column:
+                  name: id
+                  type: BIGINT
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: library_id
+                  type: BIGINT
+              - column:
+                  name: rule_type
+                  type: VARCHAR(16)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: effect
+                  type: VARCHAR(16)
+                  defaultValue: IGNORE
+                  constraints:
+                    nullable: false
+              - column:
+                  name: pattern
+                  type: VARCHAR(1024)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: enabled
+                  type: BOOLEAN
+                  defaultValueBoolean: true
+                  constraints:
+                    nullable: false
+              - column:
+                  name: remark
+                  type: VARCHAR(500)
+              - column:
+                  name: created_at
+                  type: TIMESTAMP
+                  defaultValueComputed: CURRENT_TIMESTAMP
+                  constraints:
+                    nullable: false
+              - column:
+                  name: updated_at
+                  type: TIMESTAMP
+                  defaultValueComputed: CURRENT_TIMESTAMP
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: media_ignore_rule
+            indexName: idx_media_ignore_rule_library
+            columns:
+              - column:
+                  name: library_id
+        - createIndex:
+            tableName: media_file
+            indexName: idx_media_file_match_status
+            columns:
+              - column:
+                  name: match_status

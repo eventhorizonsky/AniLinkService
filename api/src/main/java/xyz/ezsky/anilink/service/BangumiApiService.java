@@ -7,18 +7,28 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
+import xyz.ezsky.anilink.service.bangumi.BangumiHttpClientProvider;
+import xyz.ezsky.anilink.service.bangumi.BangumiNetworkMode;
+import xyz.ezsky.anilink.service.bangumi.BangumiNetworkSettings;
+import xyz.ezsky.anilink.service.bangumi.BangumiNetworkSettingsResolver;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Bangumi.tv API 代理服务。
- * <p>网络方案为“镜像”：api.bgm.tv (v0) 与 next.bgm.tv (p1) 各自可配置镜像地址
- * （如 bangumi.pro 镜像），留空使用官方地址。无需鉴权的公开接口直接请求。</p>
+ *
+ * <p>网络出口按站点配置的<b>网络方案</b>决定，三选一（见 {@link BangumiNetworkMode}）：
+ * <ul>
+ *   <li>DOH    —— 自定义 DNS-over-HTTPS 解析后直连官方域名；</li>
+ *   <li>PROXY  —— 经 HTTP / SOCKS 代理出站；</li>
+ *   <li>MIRROR —— 请求可配置的镜像基址（api.bgm.tv 与 next.bgm.tv 各自独立）。</li>
+ * </ul>
+ * 实际 client 由 {@link BangumiHttpClientProvider} 统一提供，避免各处自建 client 造成
+ * "接口走了代理、图片却直连"的割裂。无需鉴权的公开接口直接请求。</p>
  */
 @Service
 @Log4j2
@@ -28,13 +38,10 @@ public class BangumiApiService {
     private static final String BANGUMI_API_BASE = "https://api.bgm.tv";
 
     @Autowired
-    private SiteConfigService siteConfigService;
+    private BangumiNetworkSettingsResolver settingsResolver;
 
-    private final OkHttpClient baseClient = new OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
-            .build();
+    @Autowired
+    private BangumiHttpClientProvider clientProvider;
 
     /**
      * 获取番剧吐槽箱（短评列表）。
@@ -71,6 +78,49 @@ public class BangumiApiService {
 
     public ResponseEntity<String> getMe(String accessToken) {
         return execute(resolveBaseUrl(BANGUMI_API_BASE), "GET", "/v0/me", accessToken, null, null);
+    }
+
+    /**
+     * 获取用户在单个条目上的收视进度（legacy web API）。
+     *
+     * <p>与 czy0729/Bangumi 客户端的 {@code API_USER_PROGRESS} 一致：
+     * {@code GET /user/{username}/progress?subject_id=...}，返回每集的 Bangumi episode id
+     * 与「看过 / 抛弃」状态，一次请求即可拿到精确的已看集合。</p>
+     *
+     * <p>当前主方案为 ECH 且已配置代理时，该接口优先走代理通道：部分部署里 legacy 接口经
+     * 代理 0.5~1 秒即可返回，而 ECH 的 v0 两步查询需要数秒。未配置代理时仍走当前方案。</p>
+     */
+    public ResponseEntity<String> getUserProgressLegacy(String username, Long subjectId, String accessToken) {
+        if (!StringUtils.hasText(username) || subjectId == null) {
+            return new ResponseEntity<>("", HttpStatus.BAD_REQUEST);
+        }
+        BangumiNetworkSettings settings = settingsResolver.resolve();
+        OkHttpClient client;
+        String base;
+        if (settings.mode == BangumiNetworkMode.ECH && settings.isProxyConfigured()) {
+            client = clientProvider.getProxyClient();
+            base = BANGUMI_API_BASE;
+        } else {
+            client = clientProvider.getClient(settings);
+            base = resolveBaseUrl(BANGUMI_API_BASE);
+        }
+        HttpUrl url = HttpUrl.parse(base + "/user/" + username.trim() + "/progress")
+                .newBuilder()
+                .addQueryParameter("subject_id", String.valueOf(subjectId))
+                .build();
+        Request request = new Request.Builder()
+                .url(url)
+                .headers(buildHeaders(accessToken))
+                .get()
+                .build();
+        try (Response response = client.newCall(request).execute()) {
+            String body = response.body() != null ? response.body().string() : "";
+            log.debug("Bangumi legacy progress {} subject={} returned {}", username, subjectId, response.code());
+            return new ResponseEntity<>(body, HttpStatus.valueOf(response.code()));
+        } catch (IOException e) {
+            log.warn("Bangumi legacy progress failed for user={} subject={}: {}", username, subjectId, e.getMessage());
+            return new ResponseEntity<>("", HttpStatus.BAD_GATEWAY);
+        }
     }
 
     public ResponseEntity<String> getUserCollection(String accessToken, String username, Long subjectId) {
@@ -285,7 +335,7 @@ public class BangumiApiService {
                     .headers(buildHeaders(accessToken))
                     .method(method, buildRequestBody(method, payloadJson))
                     .build();
-            try (Response response = baseClient.newCall(request).execute()) {
+            try (Response response = clientProvider.getClient().newCall(request).execute()) {
                 String body = response.body() != null ? response.body().string() : "";
                 log.debug("Bangumi API {} {} returned {}", method, path, response.code());
                 return new ResponseEntity<>(body, HttpStatus.valueOf(response.code()));
@@ -298,7 +348,7 @@ public class BangumiApiService {
 
     private Headers buildHeaders(String accessToken) {
         Headers.Builder builder = new Headers.Builder()
-                .add("User-Agent", "AniLinkService/1.0 (https://github.com/AniLink)")
+                .add("User-Agent", BangumiHttpClientProvider.userAgent())
                 .add("Accept", "application/json");
         if (StringUtils.hasText(accessToken)) {
             builder.add("Authorization", "Bearer " + accessToken.trim());
@@ -315,20 +365,40 @@ public class BangumiApiService {
     }
 
     /**
-     * 解析请求基础地址：配置了对应镜像地址时使用镜像，否则使用官方地址。
+     * 解析请求基础地址：
+     * <ul>
+     *   <li>DOH / PROXY 方案：始终使用官方域名（由 client 的 DNS / 代理解决可达性）；</li>
+     *   <li>MIRROR 方案：使用对应的镜像基址，未配置则回落官方地址。</li>
+     * </ul>
      */
     private String resolveBaseUrl(String defaultBase) {
+        BangumiNetworkSettings settings = settingsResolver.resolve();
+        if (settings.mode != BangumiNetworkMode.MIRROR) {
+            return defaultBase;
+        }
         // next.bgm.tv (p1) 与 api.bgm.tv (v0) 可能使用不同的镜像服务，分开配置。
-        // 未配置 next 镜像时回退到旧的统一镜像配置，兼容已有部署。
         String mirror = BANGUMI_NEXT_BASE.equals(defaultBase)
-                ? siteConfigService.getBangumiNextMirrorBaseUrl()
-                : siteConfigService.getBangumiMirrorBaseUrl();
-        if (!StringUtils.hasText(mirror) && BANGUMI_NEXT_BASE.equals(defaultBase)) {
-            mirror = siteConfigService.getBangumiMirrorBaseUrl();
-        }
-        if (StringUtils.hasText(mirror)) {
-            return mirror.endsWith("/") ? mirror.substring(0, mirror.length() - 1) : mirror;
-        }
-        return defaultBase;
+                ? settings.effectiveNextMirrorBaseUrl()
+                : settings.mirrorBaseUrl;
+        return StringUtils.hasText(mirror) ? mirror : defaultBase;
+    }
+
+    /** 供诊断展示：当前实际使用的 v0 / p1 基址。 */
+    public String currentApiBaseUrl() {
+        return resolveBaseUrl(BANGUMI_API_BASE);
+    }
+
+    /** 供诊断展示：当前实际使用的 p1 基址。 */
+    public String currentP1BaseUrl() {
+        return resolveBaseUrl(BANGUMI_NEXT_BASE);
+    }
+
+    // 暴露给诊断服务使用的官方基址常量
+    public static String officialApiBase() {
+        return BANGUMI_API_BASE;
+    }
+
+    public static String officialP1Base() {
+        return BANGUMI_NEXT_BASE;
     }
 }

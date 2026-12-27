@@ -107,7 +107,14 @@
           <!-- 用户菜单 -->
           <div class="user-menu-wrapper">
             <button class="avatar" :title="isLoggedIn ? currentUser : '登录'" @click="userMenuOpen = !userMenuOpen">
-              <template v-if="isLoggedIn">{{ avatarChar }}</template>
+              <img
+                v-if="isLoggedIn && avatarUrl && !avatarBroken"
+                :src="avatarUrl"
+                class="avatar-img"
+                alt=""
+                @error="avatarBroken = true"
+              />
+              <template v-else-if="isLoggedIn">{{ avatarChar }}</template>
               <i v-else class="mdi mdi-account"></i>
             </button>
             <div v-if="userMenuOpen" class="user-dropdown" @wheel.stop>
@@ -184,7 +191,7 @@ import { useTheme } from '../composables/useTheme'
 import { useAuth } from '../composables/useAuth'
 import { DEFAULT_SITE_NAME, hasRoleLevel, isSuperAdmin } from '../utils/constants'
 import { getThemeColorPreset } from '../utils/themeColors'
-import { getCurrentUser } from '../api/auth'
+import { getCurrentUser, logoutAuth } from '../api/auth'
 import { readSiteConfig, remoteAccessEnabled, remoteAccessTokenRequired } from '../utils/siteConfig'
 import LoginDialog from '../components/LoginDialog.vue'
 import RegisterDialog from '../components/RegisterDialog.vue'
@@ -192,7 +199,7 @@ import MessageBell from '../components/MessageBell.vue'
 import AccentThemePanel from '../components/AccentThemePanel.vue'
 
 const { accentKey } = useTheme()
-const { token, userInfo, isLoggedIn, setUserInfo, clearAuth } = useAuth()
+const { token, refreshToken, userInfo, isLoggedIn, setUserInfo, clearAuth } = useAuth()
 const router = useRouter()
 const route = useRoute()
 const searchQuery = ref('')
@@ -227,6 +234,12 @@ const avatarChar = computed(() => {
   return name ? name.charAt(0).toUpperCase() : '用'
 })
 
+const avatarUrl = computed(() => userInfo.value?.avatarUrl || '')
+const avatarBroken = ref(false)
+watch(avatarUrl, () => {
+  avatarBroken.value = false
+})
+
 // 获取当前用户信息
 const fetchUserInfo = async () => {
   try {
@@ -237,8 +250,7 @@ const fetchUserInfo = async () => {
     }
   } catch (error) {
     console.error('获取用户信息失败:', error)
-    // 如果获取失败，清除登录状态
-    handleLogout()
+    // 网络临时失败不清理本地登录态；401 由 http 拦截器续签或统一处理。
   }
 }
 
@@ -379,7 +391,9 @@ const openRegisterDialog = () => {
 }
 
 const handleLogout = () => {
+  const rt = refreshToken.value
   clearAuth()
+  if (rt) logoutAuth(rt).catch(() => {})
   userMenuOpen.value = false
   sidebarOpen.value = false
   router.push('/')
@@ -719,6 +733,13 @@ body {
 .avatar i {
   font-size: 22px;
   color: var(--anime-text-secondary);
+}
+.avatar-img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+  display: block;
 }
 
 .user-menu-wrapper {

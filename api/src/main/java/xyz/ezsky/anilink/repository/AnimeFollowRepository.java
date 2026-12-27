@@ -16,6 +16,12 @@ public interface AnimeFollowRepository extends JpaRepository<AnimeFollow, Long> 
      * 根据用户ID和番剧ID查询追番记录
      */
     Optional<AnimeFollow> findByUserIdAndAnimeId(Long userId, Long animeId);
+
+    /**
+     * 根据用户ID和 Bangumi subjectId 查询追番记录（用于仅关联 Bangumi 的条目详情页）。
+     */
+    Optional<AnimeFollow> findFirstByUserIdAndBangumiSubjectIdOrderByUpdatedAtDesc(
+            Long userId, Long bangumiSubjectId);
     
     /**
      * 根据用户ID查询追番列表（分页）
@@ -46,6 +52,11 @@ public interface AnimeFollowRepository extends JpaRepository<AnimeFollow, Long> 
      * 根据番剧ID查询所有追番记录
      */
     List<AnimeFollow> findByAnimeId(Long animeId);
+
+    /**
+     * 根据状态查询全部追番（自动补全调度使用）。
+     */
+    List<AnimeFollow> findByStatusIn(List<String> statuses);
     
     /**
      * 根据用户ID查询指定多个状态的追番（按更新时间倒序）

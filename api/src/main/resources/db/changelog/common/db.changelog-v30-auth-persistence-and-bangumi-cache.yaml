@@ -1,0 +1,97 @@
+databaseChangeLog:
+  - changeSet:
+      id: v30-auth-persistence-and-bangumi-cache
+      author: anilink
+      changes:
+        # Bangumi 绑定信息缓存：token 有效期与 profile 单独持久化，
+        # 账号绑定状态查询只读本地库，不再等待 Bangumi 响应。
+        - addColumn:
+            tableName: users
+            columns:
+              - column:
+                  name: bangumi_profile_json
+                  type: TEXT
+              - column:
+                  name: bangumi_token_valid
+                  type: BOOLEAN
+              - column:
+                  name: bangumi_token_checked_at
+                  type: TIMESTAMP
+
+        # Sa-Token 持久化存储：容器重启后登录态仍在，TTL 按签发时间计算。
+        - createTable:
+            tableName: sa_token_store
+            columns:
+              - column:
+                  name: store_key
+                  type: VARCHAR(255)
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: value_kind
+                  type: VARCHAR(1)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: store_value
+                  type: TEXT
+                  constraints:
+                    nullable: false
+              - column:
+                  name: expires_at
+                  type: BIGINT
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: sa_token_store
+            indexName: idx_sa_token_store_expires_at
+            columns:
+              - column:
+                  name: expires_at
+
+        # Refresh Token：只存 SHA-256 摘要，过期时间按签发时确定，不随重启或刷新重置。
+        - createTable:
+            tableName: auth_refresh_tokens
+            columns:
+              - column:
+                  name: id
+                  type: BIGINT
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: token_hash
+                  type: VARCHAR(64)
+                  constraints:
+                    nullable: false
+                    unique: true
+                    uniqueConstraintName: uk_auth_refresh_token_hash
+              - column:
+                  name: user_id
+                  type: BIGINT
+                  constraints:
+                    nullable: false
+              - column:
+                  name: expires_at
+                  type: BIGINT
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: BIGINT
+                  constraints:
+                    nullable: false
+              - column:
+                  name: last_used_at
+                  type: BIGINT
+              - column:
+                  name: revoked_at
+                  type: BIGINT
+        - createIndex:
+            tableName: auth_refresh_tokens
+            indexName: idx_auth_refresh_tokens_user_id
+            columns:
+              - column:
+                  name: user_id

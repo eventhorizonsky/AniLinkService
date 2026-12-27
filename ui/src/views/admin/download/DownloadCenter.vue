@@ -8,6 +8,7 @@ import TaskBindingDialog from '../../../components/admin/download/TaskBindingDia
 
 const ResourceRssSubscription = defineAsyncComponent(() => import('./ResourceRssSubscription.vue'))
 const ResourceDownloadSettings = defineAsyncComponent(() => import('./ResourceDownloadSettings.vue'))
+const AutoFillSettings = defineAsyncComponent(() => import('./AutoFillSettings.vue'))
 
 const {
   tasks,
@@ -73,6 +74,10 @@ provide('navigateTo', (target) => {
           <v-icon start>mdi-tune-variant</v-icon>
           <span class="tab-label">设置</span>
         </v-tab>
+        <v-tab value="auto-fill">
+          <v-icon start>mdi-auto-fix</v-icon>
+          <span class="tab-label">自动补全</span>
+        </v-tab>
       </v-tabs>
 
       <v-window v-model="activeTab" :touch="false">
@@ -104,6 +109,12 @@ provide('navigateTo', (target) => {
         <v-window-item value="settings">
           <div class="pa-4">
             <ResourceDownloadSettings />
+          </div>
+        </v-window-item>
+
+        <v-window-item value="auto-fill">
+          <div class="pa-4">
+            <AutoFillSettings />
           </div>
         </v-window-item>
       </v-window>

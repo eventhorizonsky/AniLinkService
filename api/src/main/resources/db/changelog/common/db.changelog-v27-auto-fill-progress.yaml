@@ -1,0 +1,26 @@
+databaseChangeLog:
+  - changeSet:
+      id: v27-auto-fill-attempt-progress
+      author: anilink
+      changes:
+        - addColumn:
+            tableName: auto_fill_attempt
+            columns:
+              - column:
+                  name: download_status
+                  type: VARCHAR(32)
+              - column:
+                  name: progress_percent
+                  type: INT
+              - column:
+                  name: downloaded_bytes
+                  type: BIGINT
+              - column:
+                  name: total_bytes
+                  type: BIGINT
+              - column:
+                  name: speed_text
+                  type: VARCHAR(100)
+              - column:
+                  name: progress_updated_at
+                  type: TIMESTAMP

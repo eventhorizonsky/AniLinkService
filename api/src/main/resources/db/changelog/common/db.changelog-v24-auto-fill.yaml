@@ -1,0 +1,205 @@
+databaseChangeLog:
+  - changeSet:
+      id: v24-insert-advanced-user-role
+      author: anilink
+      preConditions:
+        - onFail: MARK_RAN
+        - sqlCheck:
+            expectedResult: 0
+            sql: SELECT COUNT(*) FROM roles WHERE role_code = 'advanced-user'
+      changes:
+        - insert:
+            tableName: roles
+            columns:
+              - column:
+                  name: role_code
+                  value: advanced-user
+              - column:
+                  name: role_name
+                  value: 高级用户
+              - column:
+                  name: description
+                  value: 高级用户，可自动补全追番资源
+              - column:
+                  name: is_active
+                  valueBoolean: true
+
+  - changeSet:
+      id: v24-insert-auto-fill-enabled
+      author: anilink
+      preConditions:
+        - onFail: MARK_RAN
+        - sqlCheck:
+            expectedResult: 0
+            sql: SELECT COUNT(*) FROM site_config WHERE config_key = 'auto_fill_enabled'
+      changes:
+        - insert:
+            tableName: site_config
+            columns:
+              - column: {name: config_key, value: auto_fill_enabled}
+              - column: {name: config_value, value: 'false'}
+              - column: {name: description, value: 是否启用自动补全追番}
+              - column: {name: created_at, valueComputed: CURRENT_TIMESTAMP}
+              - column: {name: updated_at, valueComputed: CURRENT_TIMESTAMP}
+
+  - changeSet:
+      id: v24-insert-auto-fill-min-role
+      author: anilink
+      preConditions:
+        - onFail: MARK_RAN
+        - sqlCheck:
+            expectedResult: 0
+            sql: SELECT COUNT(*) FROM site_config WHERE config_key = 'auto_fill_min_role'
+      changes:
+        - insert:
+            tableName: site_config
+            columns:
+              - column: {name: config_key, value: auto_fill_min_role}
+              - column: {name: config_value, value: advanced-user}
+              - column: {name: description, value: 自动补全追番所需的最低角色层级}
+              - column: {name: created_at, valueComputed: CURRENT_TIMESTAMP}
+              - column: {name: updated_at, valueComputed: CURRENT_TIMESTAMP}
+
+  - changeSet:
+      id: v24-insert-auto-fill-library-id
+      author: anilink
+      preConditions:
+        - onFail: MARK_RAN
+        - sqlCheck:
+            expectedResult: 0
+            sql: SELECT COUNT(*) FROM site_config WHERE config_key = 'auto_fill_library_id'
+      changes:
+        - insert:
+            tableName: site_config
+            columns:
+              - column: {name: config_key, value: auto_fill_library_id}
+              - column: {name: config_value, value: ''}
+              - column: {name: description, value: 自动补全追番使用的媒体库 ID，留空使用第一个媒体库}
+              - column: {name: created_at, valueComputed: CURRENT_TIMESTAMP}
+              - column: {name: updated_at, valueComputed: CURRENT_TIMESTAMP}
+
+  - changeSet:
+      id: v24-insert-auto-fill-min-resolution
+      author: anilink
+      preConditions:
+        - onFail: MARK_RAN
+        - sqlCheck:
+            expectedResult: 0
+            sql: SELECT COUNT(*) FROM site_config WHERE config_key = 'auto_fill_min_resolution'
+      changes:
+        - insert:
+            tableName: site_config
+            columns:
+              - column: {name: config_key, value: auto_fill_min_resolution}
+              - column: {name: config_value, value: '1080'}
+              - column: {name: description, value: 自动补全追番最低分辨率}
+              - column: {name: created_at, valueComputed: CURRENT_TIMESTAMP}
+              - column: {name: updated_at, valueComputed: CURRENT_TIMESTAMP}
+
+  - changeSet:
+      id: v24-insert-auto-fill-subtitle-languages
+      author: anilink
+      preConditions:
+        - onFail: MARK_RAN
+        - sqlCheck:
+            expectedResult: 0
+            sql: SELECT COUNT(*) FROM site_config WHERE config_key = 'auto_fill_subtitle_languages'
+      changes:
+        - insert:
+            tableName: site_config
+            columns:
+              - column: {name: config_key, value: auto_fill_subtitle_languages}
+              - column: {name: config_value, value: 'zh-Hans,zh-Hant'}
+              - column: {name: description, value: 自动补全追番可接受的字幕语言}
+              - column: {name: created_at, valueComputed: CURRENT_TIMESTAMP}
+              - column: {name: updated_at, valueComputed: CURRENT_TIMESTAMP}
+
+  - changeSet:
+      id: v24-insert-auto-fill-subtitle-modes
+      author: anilink
+      preConditions:
+        - onFail: MARK_RAN
+        - sqlCheck:
+            expectedResult: 0
+            sql: SELECT COUNT(*) FROM site_config WHERE config_key = 'auto_fill_subtitle_modes'
+      changes:
+        - insert:
+            tableName: site_config
+            columns:
+              - column: {name: config_key, value: auto_fill_subtitle_modes}
+              - column: {name: config_value, value: 'embedded,external,unknown'}
+              - column: {name: description, value: 自动补全追番可接受的字幕模式}
+              - column: {name: created_at, valueComputed: CURRENT_TIMESTAMP}
+              - column: {name: updated_at, valueComputed: CURRENT_TIMESTAMP}
+
+  - changeSet:
+      id: v24-insert-auto-fill-preferred-subgroups
+      author: anilink
+      preConditions:
+        - onFail: MARK_RAN
+        - sqlCheck:
+            expectedResult: 0
+            sql: SELECT COUNT(*) FROM site_config WHERE config_key = 'auto_fill_preferred_subgroups'
+      changes:
+        - insert:
+            tableName: site_config
+            columns:
+              - column: {name: config_key, value: auto_fill_preferred_subgroups}
+              - column: {name: config_value, value: ''}
+              - column: {name: description, value: 自动补全追番优先字幕组（逗号或换行分隔）}
+              - column: {name: created_at, valueComputed: CURRENT_TIMESTAMP}
+              - column: {name: updated_at, valueComputed: CURRENT_TIMESTAMP}
+
+  - changeSet:
+      id: v24-insert-auto-fill-excluded-subgroups
+      author: anilink
+      preConditions:
+        - onFail: MARK_RAN
+        - sqlCheck:
+            expectedResult: 0
+            sql: SELECT COUNT(*) FROM site_config WHERE config_key = 'auto_fill_excluded_subgroups'
+      changes:
+        - insert:
+            tableName: site_config
+            columns:
+              - column: {name: config_key, value: auto_fill_excluded_subgroups}
+              - column: {name: config_value, value: ''}
+              - column: {name: description, value: 自动补全追番排除字幕组（逗号或换行分隔）}
+              - column: {name: created_at, valueComputed: CURRENT_TIMESTAMP}
+              - column: {name: updated_at, valueComputed: CURRENT_TIMESTAMP}
+
+  - changeSet:
+      id: v24-insert-auto-fill-allow-multi-season-pack
+      author: anilink
+      preConditions:
+        - onFail: MARK_RAN
+        - sqlCheck:
+            expectedResult: 0
+            sql: SELECT COUNT(*) FROM site_config WHERE config_key = 'auto_fill_allow_multi_season_pack'
+      changes:
+        - insert:
+            tableName: site_config
+            columns:
+              - column: {name: config_key, value: auto_fill_allow_multi_season_pack}
+              - column: {name: config_value, value: 'false'}
+              - column: {name: description, value: 自动补全是否允许跨季合集}
+              - column: {name: created_at, valueComputed: CURRENT_TIMESTAMP}
+              - column: {name: updated_at, valueComputed: CURRENT_TIMESTAMP}
+
+  - changeSet:
+      id: v24-insert-auto-fill-check-interval-minutes
+      author: anilink
+      preConditions:
+        - onFail: MARK_RAN
+        - sqlCheck:
+            expectedResult: 0
+            sql: SELECT COUNT(*) FROM site_config WHERE config_key = 'auto_fill_check_interval_minutes'
+      changes:
+        - insert:
+            tableName: site_config
+            columns:
+              - column: {name: config_key, value: auto_fill_check_interval_minutes}
+              - column: {name: config_value, value: '30'}
+              - column: {name: description, value: 自动补全追番检查间隔（分钟）}
+              - column: {name: created_at, valueComputed: CURRENT_TIMESTAMP}
+              - column: {name: updated_at, valueComputed: CURRENT_TIMESTAMP}

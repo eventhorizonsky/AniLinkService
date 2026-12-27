@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { showAppMessage } from '../../../utils/ui-feedback'
-import { updateMediaFile, getRematchCandidates } from '../../../api/media'
+import { askAppConfirm, showAppMessage } from '../../../utils/ui-feedback'
+import { updateMediaFile, getRematchCandidates, unmatchMediaFile, ignoreMediaFile } from '../../../api/media'
 import { searchEpisodes } from '../../../api/anime'
 
 const props = defineProps({
@@ -33,6 +33,7 @@ const manualForm = ref({
 const candidateLoading = ref(false)
 const searchedCandidates = ref([])
 const applyingKey = ref('')
+const actionLoading = ref('')
 
 const displayCandidates = computed(() => {
   const merged = []
@@ -159,6 +160,56 @@ const runAutoMatch = async () => {
     autoError.value = error.response?.data?.msg || error.message || '自动匹配失败'
   } finally {
     autoLoading.value = false
+  }
+}
+
+const unmatchCurrent = async () => {
+  if (!props.mediaFile?.id) return
+  const confirmed = await askAppConfirm({
+    title: '设为未匹配',
+    message: `确定清空「${props.mediaFile.fileName}」的番剧/剧集匹配吗？之后自动匹配和定时重匹配都不会再处理它。`,
+    color: 'warning'
+  })
+  if (!confirmed) return
+  actionLoading.value = 'unmatch'
+  try {
+    const res = await unmatchMediaFile(props.mediaFile.id)
+    if (res?.code === 200) {
+      showAppMessage(res.msg || '已设为未匹配', 'success')
+      emit('applied', res.data || { id: props.mediaFile.id })
+      innerVisible.value = false
+    } else {
+      showAppMessage(res?.msg || '设为未匹配失败', 'error')
+    }
+  } catch (error) {
+    showAppMessage('设为未匹配失败: ' + (error.response?.data?.msg || error.message), 'error')
+  } finally {
+    actionLoading.value = ''
+  }
+}
+
+const ignoreCurrent = async () => {
+  if (!props.mediaFile?.id) return
+  const confirmed = await askAppConfirm({
+    title: '忽略文件',
+    message: `确定忽略「${props.mediaFile.fileName}」吗？忽略后它不会出现在默认列表，也不会参与元数据提取和自动匹配，可随时取消忽略。`,
+    color: 'warning'
+  })
+  if (!confirmed) return
+  actionLoading.value = 'ignore'
+  try {
+    const res = await ignoreMediaFile(props.mediaFile.id)
+    if (res?.code === 200) {
+      showAppMessage(res.msg || '已忽略文件', 'success')
+      emit('applied', res.data || { id: props.mediaFile.id })
+      innerVisible.value = false
+    } else {
+      showAppMessage(res?.msg || '忽略失败', 'error')
+    }
+  } catch (error) {
+    showAppMessage('忽略失败: ' + (error.response?.data?.msg || error.message), 'error')
+  } finally {
+    actionLoading.value = ''
   }
 }
 
@@ -323,6 +374,26 @@ watch(
 
       <v-divider />
       <v-card-actions class="pa-4">
+        <v-btn
+          color="warning"
+          variant="outlined"
+          :loading="actionLoading === 'unmatch'"
+          :disabled="!!actionLoading"
+          @click="unmatchCurrent"
+        >
+          <v-icon start>mdi-link-variant-off</v-icon>
+          设为未匹配
+        </v-btn>
+        <v-btn
+          color="error"
+          variant="outlined"
+          :loading="actionLoading === 'ignore'"
+          :disabled="!!actionLoading"
+          @click="ignoreCurrent"
+        >
+          <v-icon start>mdi-eye-off-outline</v-icon>
+          忽略此文件
+        </v-btn>
         <v-spacer />
         <v-btn variant="text" @click="innerVisible = false">关闭</v-btn>
       </v-card-actions>

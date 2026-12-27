@@ -5,6 +5,8 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.List;
+
 /**
  * 更新站点配置请求DTO
  */
@@ -77,6 +79,37 @@ public class UpdateSiteConfigRequest {
     @Schema(description = "Bangumi Next API 镜像地址（next.bgm.tv）", example = "https://next.bgm.tv")
     private String bangumiNextMirrorBaseUrl;
 
+    @Schema(description = "Bangumi 镜像图片 CDN 基址（可选，留空则按 api.x→lain.x 惯例推导）",
+            example = "https://lain.bangumi.pro")
+    private String bangumiMirrorImageBaseUrl;
+
+    @Schema(description = "Bangumi 网络方案：ECH / PROXY / MIRROR", example = "ECH",
+            allowableValues = {"ECH", "PROXY", "MIRROR"})
+    private String bangumiNetworkMode;
+
+    @Schema(description = "ECH 配置解析主端点（DoH，仅用于查询 cloudflare-ech.com 的 HTTPS 记录）",
+            example = "https://doh.pub/dns-query")
+    private String bangumiEchDohUrl;
+
+    @Schema(description = "ECH 配置解析备用端点（逗号分隔）",
+            example = "https://dns.alidns.com/resolve")
+    private String bangumiEchDohFallbackUrls;
+
+    @Schema(description = "代理类型：HTTP / SOCKS", example = "HTTP", allowableValues = {"HTTP", "SOCKS"})
+    private String bangumiProxyType;
+
+    @Schema(description = "代理主机", example = "127.0.0.1")
+    private String bangumiProxyHost;
+
+    @Schema(description = "代理端口", example = "7890")
+    private Integer bangumiProxyPort;
+
+    @Schema(description = "代理用户名（可选）", example = "user")
+    private String bangumiProxyUsername;
+
+    @Schema(description = "代理密码（可选；不填则保持不变）", example = "password")
+    private String bangumiProxyPassword;
+
     @Schema(description = "是否开放注册", example = "false")
     private Boolean authRegisterEnabled;
 
@@ -115,6 +148,47 @@ public class UpdateSiteConfigRequest {
 
     @Schema(description = "是否生成播放进度缩略图", example = "false")
     private Boolean thumbnailPlaybackEnabled;
+
+    // ===== 自动补全追番 =====
+
+    @Schema(description = "是否启用自动补全追番", example = "false")
+    private Boolean autoFillEnabled;
+
+    @Schema(description = "自动补全追番所需的最低角色层级", example = "advanced-user")
+    private String autoFillMinRole;
+
+    @Schema(description = "自动补全使用的媒体库 ID，留空时使用第一个媒体库")
+    private Long autoFillLibraryId;
+
+    @Schema(description = "自动补全最低分辨率", example = "1080")
+    private Integer autoFillMinResolution;
+
+    @Schema(description = "可接受的字幕语言列表：zh-Hans / zh-Hant", example = "[\"zh-Hans\",\"zh-Hant\"]")
+    private List<String> autoFillSubtitleLanguages;
+
+    @Schema(description = "可接受的字幕模式列表：embedded / external / unknown", example = "[\"embedded\",\"external\",\"unknown\"]")
+    private List<String> autoFillSubtitleModes;
+
+    @Schema(description = "优先字幕组列表")
+    private List<String> autoFillPreferredSubgroups;
+
+    @Schema(description = "排除字幕组列表")
+    private List<String> autoFillExcludedSubgroups;
+
+    @Schema(description = "是否允许跨季合集", example = "false")
+    private Boolean autoFillAllowMultiSeasonPack;
+
+    @Schema(description = "自动补全检查间隔（分钟）", example = "30")
+    private Integer autoFillCheckIntervalMinutes;
+
+    @Schema(description = "是否排除连载中的番剧", example = "false")
+    private Boolean autoFillExcludeAiring;
+
+    @Schema(description = "单个自动补全资源最大体积（GB），0 表示不限制", example = "0")
+    private Double autoFillMaxDownloadSizeGb;
+
+    @Schema(description = "目标画质均不符合时是否允许降低画质匹配", example = "false")
+    private Boolean autoFillAllowQualityFallback;
 
     public String getDandanBaseUrl() {
         return dandanBaseUrl;

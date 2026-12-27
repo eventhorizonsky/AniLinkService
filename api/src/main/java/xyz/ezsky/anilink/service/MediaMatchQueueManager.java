@@ -220,9 +220,10 @@ public class MediaMatchQueueManager {
             // 检查文件是否存在
             if (!Files.exists(Paths.get(mediaFile.getFilePath()))) {
                 log.warn("File no longer exists: {}", mediaFile.getFilePath());
-                markNoMatchPreservingMetadata(mediaFileId);
+                if (markNoMatchPreservingMetadata(mediaFileId)) {
+                    totalNoMatch.incrementAndGet();
+                }
                 totalProcessed.incrementAndGet();
-                totalNoMatch.incrementAndGet();
                 continue;
             }
 
@@ -273,13 +274,15 @@ public class MediaMatchQueueManager {
 
             try {
                 if (result.getSuccess() != null && result.getSuccess()) {
-                    saveMatchedResultPreservingMetadata(mediaFile.getId(), result);
-                    log.info("Matched file {} -> episodeId: {}", mediaFile.getFilePath(), result.getEpisodeId());
-                    totalMatched.incrementAndGet();
+                    if (saveMatchedResultPreservingMetadata(mediaFile.getId(), result)) {
+                        log.info("Matched file {} -> episodeId: {}", mediaFile.getFilePath(), result.getEpisodeId());
+                        totalMatched.incrementAndGet();
+                    }
                 } else {
-                    markNoMatchPreservingMetadata(mediaFile.getId());
-                    log.debug("No match found for file: {}", mediaFile.getFilePath());
-                    totalNoMatch.incrementAndGet();
+                    if (markNoMatchPreservingMetadata(mediaFile.getId())) {
+                        log.debug("No match found for file: {}", mediaFile.getFilePath());
+                        totalNoMatch.incrementAndGet();
+                    }
                 }
                 totalProcessed.incrementAndGet();
 
@@ -346,32 +349,44 @@ public class MediaMatchQueueManager {
         });
     }
 
-    private void markNoMatchPreservingMetadata(Long mediaFileId) {
+    /**
+     * 仅当文件仍处于 UNMATCHED 时写入无匹配结果。
+     * 批次从查库到 HTTP 返回期间，管理员可能已将其设为手动未匹配或忽略，此时必须丢弃本次自动结果。
+     */
+    private boolean markNoMatchPreservingMetadata(Long mediaFileId) {
         if (mediaFileId == null) {
-            return;
+            return false;
         }
-
-        mediaFileRepository.findById(mediaFileId).ifPresent(latest -> {
-            latest.setMatchStatus(MatchStatus.NO_MATCH_FOUND);
-            mediaFileRepository.save(latest);
-        });
+        int updated = mediaFileRepository.applyMatchStatusIfStatus(
+                mediaFileId, MatchStatus.UNMATCHED, MatchStatus.NO_MATCH_FOUND);
+        if (updated == 0) {
+            log.debug("Skip automatic no-match result for file {}: status is no longer UNMATCHED", mediaFileId);
+            return false;
+        }
+        return true;
     }
 
-    private void saveMatchedResultPreservingMetadata(Long mediaFileId, MatchResult result) {
+    private boolean saveMatchedResultPreservingMetadata(Long mediaFileId, MatchResult result) {
         if (mediaFileId == null || result == null) {
-            return;
+            return false;
         }
 
-        mediaFileRepository.findById(mediaFileId).ifPresent(latest -> {
-            latest.setMatchStatus(MatchStatus.MATCHED);
-            latest.setEpisodeId(result.getEpisodeId());
-            latest.setAnimeId(result.getAnimeId());
-            latest.setAnimeTitle(result.getAnimeTitle());
-            latest.setEpisodeTitle(result.getEpisodeTitle());
-            mediaFileRepository.save(latest);
-            
-            // 异步通知追番用户
-            episodeUpdateNotificationService.notifyFollowingUsersAsync(latest);
-        });
+        int updated = mediaFileRepository.applyMatchedResultIfStatus(
+                mediaFileId,
+                MatchStatus.UNMATCHED,
+                MatchStatus.MATCHED,
+                result.getEpisodeId(),
+                result.getAnimeId(),
+                result.getAnimeTitle(),
+                result.getEpisodeTitle()
+        );
+        if (updated == 0) {
+            log.debug("Skip automatic match result for file {}: status is no longer UNMATCHED", mediaFileId);
+            return false;
+        }
+
+        // 异步通知追番用户
+        mediaFileRepository.findById(mediaFileId).ifPresent(episodeUpdateNotificationService::notifyFollowingUsersAsync);
+        return true;
     }
 }

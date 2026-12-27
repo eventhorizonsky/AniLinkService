@@ -12,6 +12,7 @@ import xyz.ezsky.anilink.model.dto.MatchResult;
 import xyz.ezsky.anilink.model.dto.UpdateMediaFileRequest;
 import xyz.ezsky.anilink.model.entity.MatchStatus;
 import xyz.ezsky.anilink.model.entity.MediaFile;
+import xyz.ezsky.anilink.model.vo.BatchActionResultVO;
 import xyz.ezsky.anilink.model.vo.LibraryItemVO;
 import xyz.ezsky.anilink.model.vo.MatchProgressVO;
 import xyz.ezsky.anilink.model.vo.MetadataProgressVO;
@@ -21,11 +22,15 @@ import xyz.ezsky.anilink.repository.MediaLibraryRepository;
 
 import java.nio.file.Paths;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.io.File;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
@@ -68,6 +73,9 @@ public class MediaFileService {
     @Autowired
     private xyz.ezsky.anilink.repository.PlayHistoryRepository playHistoryRepository;
 
+    @Autowired
+    private MediaIgnoreRuleService mediaIgnoreRuleService;
+
     /**
      * 分页查询媒体文件
      * 
@@ -76,12 +84,13 @@ public class MediaFileService {
      * @param pageSize 每页大小
      * @return 分页结果
      */
-    public PageVO<MediaFileDTO> getMediaFiles(Long libraryId, int page, int pageSize, String keyword, Boolean matched) {
+    public PageVO<MediaFileDTO> getMediaFiles(Long libraryId, int page, int pageSize, String keyword,
+                                              Boolean matched, MatchStatus status) {
         Pageable pageable = PageRequest.of(page, pageSize);
 
         String normalizedKeyword = keyword == null ? "" : keyword.trim();
 
-        List<MatchStatus> matchStatuses = resolveMatchStatuses(matched);
+        List<MatchStatus> matchStatuses = resolveMatchStatuses(matched, status);
         Page<MediaFile> result = mediaFileRepository.searchMediaFiles(libraryId, normalizedKeyword, matchStatuses, pageable);
 
         return PageVO.<MediaFileDTO>builder()
@@ -101,6 +110,10 @@ public class MediaFileService {
     public MediaFileDTO rematchMediaFile(Long fileId) {
         MediaFile mediaFile = mediaFileRepository.findById(fileId)
                 .orElseThrow(() -> new IllegalArgumentException("媒体文件不存在"));
+        if (mediaFile.getMatchStatus() == MatchStatus.IGNORED) {
+            throw new IllegalArgumentException("文件已被忽略，请先取消忽略后再重新匹配");
+        }
+        boolean wasManuallyUnmatched = mediaFile.getMatchStatus() == MatchStatus.MANUALLY_UNMATCHED;
 
         ensureHash(mediaFile);
 
@@ -112,7 +125,8 @@ public class MediaFileService {
         List<MatchResult> matchResults = dandanMatchService.batchMatch(List.of(fileInfo));
 
         if (matchResults.isEmpty()) {
-            mediaFile.setMatchStatus(MatchStatus.NO_MATCH_FOUND);
+            mediaFile.setMatchStatus(wasManuallyUnmatched ? MatchStatus.MANUALLY_UNMATCHED : MatchStatus.NO_MATCH_FOUND);
+            clearMatchBinding(mediaFile);
         } else {
             MatchResult result = matchResults.get(0);
             if (Boolean.TRUE.equals(result.getSuccess())) {
@@ -122,11 +136,8 @@ public class MediaFileService {
                 mediaFile.setAnimeTitle(result.getAnimeTitle());
                 mediaFile.setEpisodeTitle(result.getEpisodeTitle());
             } else {
-                mediaFile.setMatchStatus(MatchStatus.NO_MATCH_FOUND);
-                mediaFile.setEpisodeId(null);
-                mediaFile.setAnimeId(null);
-                mediaFile.setAnimeTitle(null);
-                mediaFile.setEpisodeTitle(null);
+                mediaFile.setMatchStatus(wasManuallyUnmatched ? MatchStatus.MANUALLY_UNMATCHED : MatchStatus.NO_MATCH_FOUND);
+                clearMatchBinding(mediaFile);
             }
         }
 
@@ -150,6 +161,9 @@ public class MediaFileService {
     public String getRematchCandidatesRaw(Long fileId) {
         MediaFile mediaFile = mediaFileRepository.findById(fileId)
                 .orElseThrow(() -> new IllegalArgumentException("媒体文件不存在"));
+        if (mediaFile.getMatchStatus() == MatchStatus.IGNORED) {
+            throw new IllegalArgumentException("文件已被忽略，请先取消忽略后再重新匹配");
+        }
 
         ensureHash(mediaFile);
         return dandanMatchService.matchRawByFile(mediaFile.getFileName(), mediaFile.getHash(), mediaFile.getSize());
@@ -201,10 +215,12 @@ public class MediaFileService {
     }
 
     public MetadataProgressVO getMetadataProgress(Long libraryId) {
-        long totalFiles = libraryId == null ? mediaFileRepository.count() : mediaFileRepository.countByLibraryId(libraryId);
+        long totalFiles = libraryId == null
+                ? mediaFileRepository.countByMatchStatusNot(MatchStatus.IGNORED)
+                : mediaFileRepository.countByLibraryIdAndMatchStatusNot(libraryId, MatchStatus.IGNORED);
         long metadataFetched = libraryId == null
-                ? mediaFileRepository.countByMetadataFetchedTrue()
-                : mediaFileRepository.countByLibraryIdAndMetadataFetchedTrue(libraryId);
+                ? mediaFileRepository.countByMetadataFetchedTrueAndMatchStatusNot(MatchStatus.IGNORED)
+                : mediaFileRepository.countByLibraryIdAndMetadataFetchedTrueAndMatchStatusNot(libraryId, MatchStatus.IGNORED);
         
         // 库级别的待处理数 = 总文件数 - 已获取元数据的文件数
         long libraryPendingMetadata = Math.max(0, totalFiles - metadataFetched);
@@ -232,22 +248,32 @@ public class MediaFileService {
     }
 
     public MatchProgressVO getMatchProgress(Long libraryId) {
-        long totalFiles = libraryId == null ? mediaFileRepository.count() : mediaFileRepository.countByLibraryId(libraryId);
+        long totalFiles = libraryId == null
+                ? mediaFileRepository.countByMatchStatusNot(MatchStatus.IGNORED)
+                : mediaFileRepository.countByLibraryIdAndMatchStatusNot(libraryId, MatchStatus.IGNORED);
         long matched = libraryId == null
                 ? mediaFileRepository.countByMatchStatus(MatchStatus.MATCHED)
                 : mediaFileRepository.countByLibraryIdAndMatchStatus(libraryId, MatchStatus.MATCHED);
         long noMatch = libraryId == null
                 ? mediaFileRepository.countByMatchStatus(MatchStatus.NO_MATCH_FOUND)
                 : mediaFileRepository.countByLibraryIdAndMatchStatus(libraryId, MatchStatus.NO_MATCH_FOUND);
+        long manuallyUnmatched = libraryId == null
+                ? mediaFileRepository.countByMatchStatus(MatchStatus.MANUALLY_UNMATCHED)
+                : mediaFileRepository.countByLibraryIdAndMatchStatus(libraryId, MatchStatus.MANUALLY_UNMATCHED);
+        long ignored = libraryId == null
+                ? mediaFileRepository.countByMatchStatus(MatchStatus.IGNORED)
+                : mediaFileRepository.countByLibraryIdAndMatchStatus(libraryId, MatchStatus.IGNORED);
         
-        // 库级别的待处理匹配数 = 总文件数 - 已匹配的 - 无匹配的
-        long libraryPendingMatch = Math.max(0, totalFiles - matched - noMatch);
+        // 库级别的待处理匹配数 = 非忽略文件数 - 已匹配 - 无匹配 - 手动未匹配
+        long libraryPendingMatch = Math.max(0, totalFiles - matched - noMatch - manuallyUnmatched);
 
         return MatchProgressVO.builder()
                 .libraryId(libraryId)
                 .totalFiles(totalFiles)
                 .matched(matched)
                 .noMatch(noMatch)
+                .manuallyUnmatched(manuallyUnmatched)
+                .ignored(ignored)
                 .pendingMatch(libraryPendingMatch)
             // queuePending 表示真实队列长度（当前为全局匹配队列）
             .queuePending(mediaMatchQueueManager.getQueueSize())
@@ -259,6 +285,69 @@ public class MediaFileService {
                 .totalMatched(mediaMatchQueueManager.getTotalMatched())
                 .totalNoMatch(mediaMatchQueueManager.getTotalNoMatch())
                 .failedTasks(mediaMatchQueueManager.getTotalFailed())
+                .build();
+    }
+
+    /**
+     * 手动设为未匹配：清空匹配绑定并进入稳定状态，自动队列和定时重匹配都不会再处理。
+     */
+    public MediaFileDTO unmatchMediaFile(Long fileId) {
+        MediaFile mediaFile = mediaFileRepository.findById(fileId)
+                .orElseThrow(() -> new IllegalArgumentException("媒体文件不存在"));
+        if (mediaFile.getMatchStatus() == MatchStatus.IGNORED) {
+            throw new IllegalArgumentException("文件已被忽略，请先取消忽略");
+        }
+        if (mediaFile.getMatchStatus() != MatchStatus.MANUALLY_UNMATCHED
+                || mediaFile.getEpisodeId() != null || mediaFile.getAnimeId() != null
+                || mediaFile.getEpisodeTitle() != null || mediaFile.getAnimeTitle() != null) {
+            mediaFile.setMatchStatus(MatchStatus.MANUALLY_UNMATCHED);
+            clearMatchBinding(mediaFile);
+            mediaFile = mediaFileRepository.save(mediaFile);
+        }
+        return toDTO(mediaFile);
+    }
+
+    public BatchActionResultVO batchUnmatch(List<Long> ids) {
+        List<Long> skipped = new ArrayList<>();
+        List<String> errors = new ArrayList<>();
+        int affected = 0;
+        if (ids != null) {
+            Set<Long> seen = new LinkedHashSet<>();
+            for (Long id : ids) {
+                if (id == null) {
+                    errors.add("文件ID为空");
+                    continue;
+                }
+                if (!seen.add(id)) {
+                    skipped.add(id);
+                    continue;
+                }
+                Optional<MediaFile> found = mediaFileRepository.findById(id);
+                if (found.isEmpty()) {
+                    errors.add("媒体文件不存在: " + id);
+                    continue;
+                }
+                MediaFile file = found.get();
+                if (file.getMatchStatus() == MatchStatus.IGNORED) {
+                    skipped.add(id);
+                    continue;
+                }
+                boolean hasBinding = file.getEpisodeId() != null || file.getAnimeId() != null
+                        || file.getEpisodeTitle() != null || file.getAnimeTitle() != null;
+                if (file.getMatchStatus() == MatchStatus.MANUALLY_UNMATCHED && !hasBinding) {
+                    skipped.add(id);
+                    continue;
+                }
+                file.setMatchStatus(MatchStatus.MANUALLY_UNMATCHED);
+                clearMatchBinding(file);
+                mediaFileRepository.save(file);
+                affected++;
+            }
+        }
+        return BatchActionResultVO.builder()
+                .affected(affected)
+                .skippedIds(skipped)
+                .errors(errors)
                 .build();
     }
 
@@ -287,6 +376,7 @@ public class MediaFileService {
                             if (file.exists()) {
                                 if (file.delete()) {
                                     log.info("Deleted physical file: {}", filePath);
+                                    mediaIgnoreRuleService.removeFileRulesForDeletedPhysicalFile(mediaFile);
                                 } else {
                                     log.warn("Failed to delete physical file: {}", filePath);
                                 }
@@ -309,6 +399,9 @@ public class MediaFileService {
     public void updateMediaFile(Long fileId, UpdateMediaFileRequest request) {
         mediaFileRepository.findById(fileId).ifPresentOrElse(
                 mediaFile -> {
+                    if (mediaFile.getMatchStatus() == MatchStatus.IGNORED) {
+                        throw new IllegalArgumentException("文件已被忽略，请先取消忽略");
+                    }
                     Long originalAnimeId = mediaFile.getAnimeId();
                     String originalEpisodeId = mediaFile.getEpisodeId();
 
@@ -329,7 +422,11 @@ public class MediaFileService {
                     boolean hasMatchedBinding = mediaFile.getAnimeId() != null
                             && mediaFile.getEpisodeId() != null
                             && !mediaFile.getEpisodeId().isBlank();
-                    mediaFile.setMatchStatus(hasMatchedBinding ? MatchStatus.MATCHED : MatchStatus.UNMATCHED);
+                    if (hasMatchedBinding) {
+                        mediaFile.setMatchStatus(MatchStatus.MATCHED);
+                    } else if (mediaFile.getMatchStatus() != MatchStatus.MANUALLY_UNMATCHED) {
+                        mediaFile.setMatchStatus(MatchStatus.UNMATCHED);
+                    }
 
                     // 手动匹配后，确保动漫信息也写入 anime 表（之前遗漏了这一步）
                     if (mediaFile.getAnimeId() != null && hasMatchedBinding) {
@@ -377,14 +474,26 @@ public class MediaFileService {
                 || !Objects.equals(currentEpisodeId, originalEpisodeId);
     }
 
-    private List<MatchStatus> resolveMatchStatuses(Boolean matched) {
+    private List<MatchStatus> resolveMatchStatuses(Boolean matched, MatchStatus status) {
+        if (status != null) {
+            return List.of(status);
+        }
         if (matched == null) {
-            return null;
+            // 默认列表不展示已忽略文件；已忽略需显式筛选 status=IGNORED
+            return Arrays.asList(MatchStatus.UNMATCHED, MatchStatus.MATCHED,
+                    MatchStatus.NO_MATCH_FOUND, MatchStatus.MANUALLY_UNMATCHED);
         }
         if (matched) {
             return List.of(MatchStatus.MATCHED);
         }
-        return Arrays.asList(MatchStatus.UNMATCHED, MatchStatus.NO_MATCH_FOUND);
+        return Arrays.asList(MatchStatus.UNMATCHED, MatchStatus.NO_MATCH_FOUND, MatchStatus.MANUALLY_UNMATCHED);
+    }
+
+    private void clearMatchBinding(MediaFile mediaFile) {
+        mediaFile.setEpisodeId(null);
+        mediaFile.setAnimeId(null);
+        mediaFile.setAnimeTitle(null);
+        mediaFile.setEpisodeTitle(null);
     }
 
     private void ensureHash(MediaFile mediaFile) {
@@ -444,6 +553,7 @@ public class MediaFileService {
     public List<LibraryItemVO> getAllMediaLibraryItems() {
         List<MediaFile> files = mediaFileRepository.findAll();
         return files.stream()
+                .filter(file -> file.getMatchStatus() != MatchStatus.IGNORED)
                 .map(this::toLibraryItemVO)
                 .collect(Collectors.toList());
     }
@@ -497,4 +607,3 @@ public class MediaFileService {
                 .build();
     }
 }
-

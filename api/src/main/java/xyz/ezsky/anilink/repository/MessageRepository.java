@@ -51,6 +51,13 @@ public interface MessageRepository extends JpaRepository<Message, Long> {
     void deleteByUserId(Long userId);
 
     /**
+     * 判断同一用户、同一番剧、同一剧集是否已存在指定类型的通知。
+     * 用于多个资源入库同一集时做剧集级去重。
+     */
+    boolean existsByUserIdAndTypeAndAnimeIdAndEpisodeId(
+            Long userId, String type, Long animeId, String episodeId);
+
+    /**
      * 将用户指定剧集的未读消息全部标记为已读
      *
      * @return 受影响的消息数

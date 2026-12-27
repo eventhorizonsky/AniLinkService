@@ -956,7 +956,7 @@ public class AniLinkMcpToolsFactory {
                     }
                     int page = intArg(a, "page", 0);
                     int pageSize = intArg(a, "pageSize", 20);
-                    return jsonOk(mediaFileService.getMediaFiles(libraryId, page, pageSize, keyword, matched));
+                    return jsonOk(mediaFileService.getMediaFiles(libraryId, page, pageSize, keyword, matched, null));
                 }))
                 .build());
         list.add(McpServerFeatures.SyncToolSpecification.builder()

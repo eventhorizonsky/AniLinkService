@@ -8,5 +8,11 @@ export const getMatchStatusMeta = (status) => {
   if (status === 'NO_MATCH_FOUND') {
     return { color: 'warning', text: '无匹配' }
   }
+  if (status === 'MANUALLY_UNMATCHED') {
+    return { color: 'blue-grey', text: '手动未匹配' }
+  }
+  if (status === 'IGNORED') {
+    return { color: 'grey', text: '已忽略' }
+  }
   return { color: 'grey', text: '未匹配' }
 }

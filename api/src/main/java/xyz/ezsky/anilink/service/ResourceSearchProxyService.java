@@ -8,14 +8,18 @@ import okhttp3.Request;
 import okhttp3.Response;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import xyz.ezsky.anilink.model.vo.ResourceSearchHealthVO;
 import xyz.ezsky.anilink.model.vo.ResourceSearchVO;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 
 @Service
 public class ResourceSearchProxyService {
@@ -26,7 +30,17 @@ public class ResourceSearchProxyService {
     @Autowired
     private ObjectMapper objectMapper;
 
-    private final OkHttpClient baseClient = new OkHttpClient();
+    private static final long HEALTH_CACHE_TTL_MS = 30_000L;
+
+    private final OkHttpClient baseClient = new OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
+            .build();
+
+    private final Object healthLock = new Object();
+    private volatile ResourceSearchHealthVO cachedHealth;
+    private volatile long healthCheckedAtMs;
 
     public List<ResourceSearchVO.NamedItem> fetchSubgroups() {
         JsonNode root = executeGet("subgroup", null, null, null);
@@ -85,20 +99,94 @@ public class ResourceSearchProxyService {
 
     public ResourceSearchVO.NodeConnectionTestResult testConnection() {
         long start = System.currentTimeMillis();
+        String baseUrl = siteConfigService.getResourceNodeBaseUrl();
+        boolean configured = baseUrl != null && !baseUrl.isBlank();
         try {
+            if (!configured) {
+                throw new IllegalStateException("请先在站点配置中填写资源搜索节点地址");
+            }
             executeGet("subgroup", null, null, null);
+            long latency = System.currentTimeMillis() - start;
+            cacheHealth(configured, true, "连接成功", latency, baseUrl);
             return ResourceSearchVO.NodeConnectionTestResult.builder()
                     .ok(true)
-                    .latencyMs(System.currentTimeMillis() - start)
+                    .latencyMs(latency)
                     .message("连接成功")
                     .build();
         } catch (Exception e) {
+            long latency = System.currentTimeMillis() - start;
+            String message = e.getMessage() == null ? "连接失败" : e.getMessage();
+            cacheHealth(configured, false, message, latency, baseUrl);
             return ResourceSearchVO.NodeConnectionTestResult.builder()
                     .ok(false)
-                    .latencyMs(System.currentTimeMillis() - start)
-                    .message(e.getMessage() == null ? "连接失败" : e.getMessage())
+                    .latencyMs(latency)
+                    .message(message)
                     .build();
         }
+    }
+
+    /**
+     * 返回资源搜索接口当前是否已配置且可访问。30 秒内复用最近一次探测结果，
+     * 避免后台轮询和追番提示反复访问资源节点。
+     */
+    public ResourceSearchHealthVO getHealth(boolean force) {
+        String baseUrl = siteConfigService.getResourceNodeBaseUrl();
+        ResourceSearchHealthVO cached = cachedHealth;
+        if (!force && cached != null
+                && Objects.equals(cached.getBaseUrl(), baseUrl)
+                && System.currentTimeMillis() - healthCheckedAtMs < HEALTH_CACHE_TTL_MS) {
+            return cached;
+        }
+        synchronized (healthLock) {
+            cached = cachedHealth;
+            if (!force && cached != null
+                    && Objects.equals(cached.getBaseUrl(), baseUrl)
+                    && System.currentTimeMillis() - healthCheckedAtMs < HEALTH_CACHE_TTL_MS) {
+                return cached;
+            }
+            testConnection();
+            ResourceSearchHealthVO latest = cachedHealth;
+            return latest == null
+                    ? ResourceSearchHealthVO.builder()
+                            .configured(baseUrl != null && !baseUrl.isBlank())
+                            .available(false)
+                            .message("资源搜索接口状态未知")
+                            .checkedAt(LocalDateTime.now())
+                            .baseUrl(baseUrl)
+                            .build()
+                    : latest;
+        }
+    }
+
+    public ResourceSearchHealthVO getHealth() {
+        return getHealth(false);
+    }
+
+    public boolean isConfigured() {
+        String baseUrl = siteConfigService.getResourceNodeBaseUrl();
+        return baseUrl != null && !baseUrl.isBlank();
+    }
+
+    public boolean isAvailable() {
+        ResourceSearchHealthVO health = getHealth(false);
+        return health != null && health.isConfigured() && health.isAvailable();
+    }
+
+    public void invalidateHealth() {
+        cachedHealth = null;
+        healthCheckedAtMs = 0L;
+    }
+
+    private void cacheHealth(boolean configured, boolean available, String message, long latencyMs, String baseUrl) {
+        cachedHealth = ResourceSearchHealthVO.builder()
+                .configured(configured)
+                .available(available)
+                .message(message)
+                .latencyMs(latencyMs)
+                .checkedAt(LocalDateTime.now())
+                .baseUrl(baseUrl)
+                .build();
+        healthCheckedAtMs = System.currentTimeMillis();
     }
 
     private List<ResourceSearchVO.NamedItem> mapNamedItems(JsonNode items) {

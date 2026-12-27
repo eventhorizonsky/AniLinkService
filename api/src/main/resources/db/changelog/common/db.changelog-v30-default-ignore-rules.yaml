@@ -1,0 +1,38 @@
+databaseChangeLog:
+  - changeSet:
+      id: v30-insert-default-media-ignore-rules
+      author: anilink
+      changes:
+        - sql:
+            sql: |
+              INSERT INTO media_ignore_rule (id, library_id, rule_type, effect, pattern, enabled, remark, created_at, updated_at)
+              SELECT 2900001, NULL, 'GLOB', 'IGNORE', '*NCOP*', FALSE, 'NCOP / 无字幕片头（默认规则，启用后生效）', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+              WHERE NOT EXISTS (SELECT 1 FROM media_ignore_rule WHERE library_id IS NULL AND rule_type = 'GLOB' AND effect = 'IGNORE' AND pattern = '*NCOP*');
+              INSERT INTO media_ignore_rule (id, library_id, rule_type, effect, pattern, enabled, remark, created_at, updated_at)
+              SELECT 2900002, NULL, 'GLOB', 'IGNORE', '*NCED*', FALSE, 'NCED / 无字幕片尾（默认规则，启用后生效）', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+              WHERE NOT EXISTS (SELECT 1 FROM media_ignore_rule WHERE library_id IS NULL AND rule_type = 'GLOB' AND effect = 'IGNORE' AND pattern = '*NCED*');
+              INSERT INTO media_ignore_rule (id, library_id, rule_type, effect, pattern, enabled, remark, created_at, updated_at)
+              SELECT 2900003, NULL, 'GLOB', 'IGNORE', '*NC OP*', FALSE, 'NC OP / 无字幕片头（默认规则，启用后生效）', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+              WHERE NOT EXISTS (SELECT 1 FROM media_ignore_rule WHERE library_id IS NULL AND rule_type = 'GLOB' AND effect = 'IGNORE' AND pattern = '*NC OP*');
+              INSERT INTO media_ignore_rule (id, library_id, rule_type, effect, pattern, enabled, remark, created_at, updated_at)
+              SELECT 2900004, NULL, 'GLOB', 'IGNORE', '*NC ED*', FALSE, 'NC ED / 无字幕片尾（默认规则，启用后生效）', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+              WHERE NOT EXISTS (SELECT 1 FROM media_ignore_rule WHERE library_id IS NULL AND rule_type = 'GLOB' AND effect = 'IGNORE' AND pattern = '*NC ED*');
+              INSERT INTO media_ignore_rule (id, library_id, rule_type, effect, pattern, enabled, remark, created_at, updated_at)
+              SELECT 2900005, NULL, 'GLOB', 'IGNORE', '*PV*', FALSE, 'PV / 宣传片（默认规则，启用后生效）', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+              WHERE NOT EXISTS (SELECT 1 FROM media_ignore_rule WHERE library_id IS NULL AND rule_type = 'GLOB' AND effect = 'IGNORE' AND pattern = '*PV*');
+              INSERT INTO media_ignore_rule (id, library_id, rule_type, effect, pattern, enabled, remark, created_at, updated_at)
+              SELECT 2900006, NULL, 'GLOB', 'IGNORE', '*CM*', FALSE, 'CM / 广告（默认规则，启用后生效）', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+              WHERE NOT EXISTS (SELECT 1 FROM media_ignore_rule WHERE library_id IS NULL AND rule_type = 'GLOB' AND effect = 'IGNORE' AND pattern = '*CM*');
+              INSERT INTO media_ignore_rule (id, library_id, rule_type, effect, pattern, enabled, remark, created_at, updated_at)
+              SELECT 2900007, NULL, 'GLOB', 'IGNORE', '*Menu*', FALSE, 'Menu / 菜单（默认规则，启用后生效）', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+              WHERE NOT EXISTS (SELECT 1 FROM media_ignore_rule WHERE library_id IS NULL AND rule_type = 'GLOB' AND effect = 'IGNORE' AND pattern = '*Menu*');
+              INSERT INTO media_ignore_rule (id, library_id, rule_type, effect, pattern, enabled, remark, created_at, updated_at)
+              SELECT 2900008, NULL, 'GLOB', 'IGNORE', '*特典*', FALSE, '特典（默认规则，启用后生效）', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+              WHERE NOT EXISTS (SELECT 1 FROM media_ignore_rule WHERE library_id IS NULL AND rule_type = 'GLOB' AND effect = 'IGNORE' AND pattern = '*特典*');
+              INSERT INTO media_ignore_rule (id, library_id, rule_type, effect, pattern, enabled, remark, created_at, updated_at)
+              SELECT 2900009, NULL, 'GLOB', 'IGNORE', '**/SPs/**', FALSE, 'SPs 目录下的特典文件（默认规则，启用后生效）', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+              WHERE NOT EXISTS (SELECT 1 FROM media_ignore_rule WHERE library_id IS NULL AND rule_type = 'GLOB' AND effect = 'IGNORE' AND pattern = '**/SPs/**');
+      rollback:
+        - sql:
+            sql: |
+              DELETE FROM media_ignore_rule WHERE id IN (2900001, 2900002, 2900003, 2900004, 2900005, 2900006, 2900007, 2900008, 2900009);

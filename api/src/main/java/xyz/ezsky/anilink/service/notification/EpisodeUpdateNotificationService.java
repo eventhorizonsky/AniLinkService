@@ -4,8 +4,6 @@ import lombok.extern.log4j.Log4j2;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
 import xyz.ezsky.anilink.model.entity.MediaFile;
 import xyz.ezsky.anilink.service.AnimeFollowService;
 import xyz.ezsky.anilink.service.MessageService;
@@ -30,11 +28,13 @@ public class EpisodeUpdateNotificationService {
     
     /**
      * 异步通知追番用户有新剧集
-     * 使用新事务确保不影响主流程
+     *
+     * <p>方法本身不开启事务：同一实例上的 synchronized 锁会覆盖
+     * MessageService 内层事务的提交过程，保证“检查已存在 + 写入消息”在并发回调下
+     * 不会因两个资源同时入库而各自发送一次通知。</p>
      */
     @Async
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void notifyFollowingUsersAsync(Long animeId, String animeTitle, String episodeTitle, 
+    public synchronized void notifyFollowingUsersAsync(Long animeId, String animeTitle, String episodeTitle,
                                          String episodeId, Long videoId) {
         if (animeId == null) {
             return;
@@ -51,6 +51,7 @@ public class EpisodeUpdateNotificationService {
             
             // 批量创建消息记录
             int successCount = 0;
+            int skippedCount = 0;
             int failCount = 0;
             
             String title = "新剧集更新";
@@ -73,9 +74,8 @@ public class EpisodeUpdateNotificationService {
             // 批量创建消息
             for (Long userId : followingUserIds) {
                 try {
-                    messageService.createMessage(
+                    var message = messageService.createEpisodeUpdateMessageIfAbsent(
                         userId, 
-                        "episode_update", 
                         title, 
                         content,
                         animeId,
@@ -83,15 +83,19 @@ public class EpisodeUpdateNotificationService {
                         videoId,
                         episodeId
                     );
-                    successCount++;
+                    if (message == null) {
+                        skippedCount++;
+                    } else {
+                        successCount++;
+                    }
                 } catch (Exception e) {
                     log.error("Failed to create message for user {}: {}", userId, e.getMessage());
                     failCount++;
                 }
             }
             
-            log.info("Episode update notification completed: animeId={}, total={}, success={}, fail={}", 
-                animeId, followingUserIds.size(), successCount, failCount);
+            log.info("Episode update notification completed: animeId={}, episodeId={}, total={}, success={}, skipped={}, fail={}",
+                animeId, episodeId, followingUserIds.size(), successCount, skippedCount, failCount);
             
         } catch (Exception e) {
             log.error("Failed to notify following users for anime {}: {}", animeId, e.getMessage(), e);

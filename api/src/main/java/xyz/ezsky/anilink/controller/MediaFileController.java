@@ -15,16 +15,20 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import cn.dev33.satoken.annotation.SaCheckRole;
+import xyz.ezsky.anilink.model.dto.MediaBatchActionRequest;
 import xyz.ezsky.anilink.model.dto.MediaFileDTO;
 import xyz.ezsky.anilink.model.dto.MediaSubtitleDTO;
 import xyz.ezsky.anilink.model.dto.UpdateMediaFileRequest;
+import xyz.ezsky.anilink.model.entity.MatchStatus;
 import xyz.ezsky.anilink.model.entity.MediaFile;
 import xyz.ezsky.anilink.model.vo.ApiResponseVO;
+import xyz.ezsky.anilink.model.vo.BatchActionResultVO;
 import xyz.ezsky.anilink.model.vo.MatchProgressVO;
 import xyz.ezsky.anilink.model.vo.MetadataProgressVO;
 import xyz.ezsky.anilink.model.vo.PageVO;
 import xyz.ezsky.anilink.model.vo.QueueStatusVO;
 import xyz.ezsky.anilink.service.MediaFileService;
+import xyz.ezsky.anilink.service.MediaIgnoreRuleService;
 import xyz.ezsky.anilink.service.MediaMetadataQueueManager;
 import xyz.ezsky.anilink.service.MediaSubtitleService;
 import xyz.ezsky.anilink.service.MediaVttThumbnailService;
@@ -51,6 +55,9 @@ public class MediaFileController {
     private MediaFileService mediaFileService;
 
     @Autowired
+    private MediaIgnoreRuleService mediaIgnoreRuleService;
+
+    @Autowired
     private MediaMetadataQueueManager metadataQueueManager;
 
     @Autowired
@@ -69,11 +76,13 @@ public class MediaFileController {
             @RequestParam(required = false) String keyword,
             @Parameter(description = "弹幕是否已匹配：true=仅已匹配，false=仅未匹配", required = false)
             @RequestParam(required = false) Boolean matched,
+            @Parameter(description = "精确匹配状态筛选：MATCHED/UNMATCHED/NO_MATCH_FOUND/MANUALLY_UNMATCHED/IGNORED；不提供时默认排除已忽略", required = false)
+            @RequestParam(required = false) MatchStatus status,
             @Parameter(description = "页码，从0开始", required = false)
             @RequestParam(defaultValue = "0") int page,
             @Parameter(description = "每页大小", required = false)
             @RequestParam(defaultValue = "20") int pageSize) {
-        return ApiResponseVO.success(mediaFileService.getMediaFiles(libraryId, page, pageSize, keyword, matched));
+        return ApiResponseVO.success(mediaFileService.getMediaFiles(libraryId, page, pageSize, keyword, matched, status));
     }
 
     @Operation(summary = "重新搜索并更新文件匹配", description = "根据文件名、Hash、文件大小重新调用弹弹匹配并回写匹配结果")
@@ -89,6 +98,93 @@ public class MediaFileController {
             return ApiResponseVO.fail(404, e.getMessage());
         } catch (Exception e) {
             return ApiResponseVO.fail("重新匹配失败: " + e.getMessage());
+        }
+    }
+
+    @Operation(summary = "设为手动未匹配", description = "清空匹配绑定并进入稳定的手动未匹配状态，自动匹配与定时重匹配不会再次处理")
+    @SaCheckRole("super-admin")
+    @PostMapping("/{id}/unmatch")
+    public ApiResponseVO<MediaFileDTO> unmatchMediaFile(
+            @Parameter(description = "媒体文件ID") @PathVariable Long id) {
+        try {
+            return ApiResponseVO.success(mediaFileService.unmatchMediaFile(id), "已设为未匹配");
+        } catch (IllegalArgumentException e) {
+            return ApiResponseVO.fail(400, e.getMessage());
+        }
+    }
+
+    @Operation(summary = "忽略媒体文件", description = "为文件创建 FILE 忽略规则并更新为已忽略状态")
+    @SaCheckRole("super-admin")
+    @PostMapping("/{id}/ignore")
+    public ApiResponseVO<MediaFileDTO> ignoreMediaFile(
+            @Parameter(description = "媒体文件ID") @PathVariable Long id) {
+        try {
+            mediaIgnoreRuleService.ignoreFile(id);
+            return ApiResponseVO.success(mediaFileService.getMediaFileDetail(id), "已忽略文件");
+        } catch (IllegalArgumentException e) {
+            return ApiResponseVO.fail(400, e.getMessage());
+        }
+    }
+
+    @Operation(summary = "取消忽略媒体文件", description = "移除该文件的精确忽略规则；若仍被目录/通配规则覆盖则自动创建 FILE INCLUDE 例外")
+    @SaCheckRole("super-admin")
+    @PostMapping("/{id}/unignore")
+    public ApiResponseVO<MediaFileDTO> unignoreMediaFile(
+            @Parameter(description = "媒体文件ID") @PathVariable Long id) {
+        try {
+            mediaIgnoreRuleService.unignoreFile(id);
+            return ApiResponseVO.success(mediaFileService.getMediaFileDetail(id), "已取消忽略");
+        } catch (IllegalArgumentException e) {
+            return ApiResponseVO.fail(400, e.getMessage());
+        }
+    }
+
+    @Operation(summary = "忽略文件所在目录", description = "为文件父目录创建 DIRECTORY 忽略规则，覆盖整个子树")
+    @SaCheckRole("super-admin")
+    @PostMapping("/{id}/ignore-directory")
+    public ApiResponseVO<MediaFileDTO> ignoreMediaDirectory(
+            @Parameter(description = "媒体文件ID") @PathVariable Long id) {
+        try {
+            mediaIgnoreRuleService.ignoreParentDirectory(id);
+            return ApiResponseVO.success(mediaFileService.getMediaFileDetail(id), "已忽略所在目录");
+        } catch (IllegalArgumentException e) {
+            return ApiResponseVO.fail(400, e.getMessage());
+        }
+    }
+
+    @Operation(summary = "批量忽略媒体文件", description = "为所选文件分别创建 FILE 忽略规则并只重算一次")
+    @SaCheckRole("super-admin")
+    @PostMapping("/batch-ignore")
+    public ApiResponseVO<BatchActionResultVO> batchIgnore(@RequestBody MediaBatchActionRequest request) {
+        try {
+            BatchActionResultVO result = mediaIgnoreRuleService.batchIgnore(request == null ? null : request.getIds());
+            return ApiResponseVO.success(result, "已处理 " + result.getAffected() + " 个文件");
+        } catch (Exception e) {
+            return ApiResponseVO.fail("批量忽略失败: " + e.getMessage());
+        }
+    }
+
+    @Operation(summary = "批量取消忽略", description = "取消所选文件的忽略状态；仍被更宽规则覆盖时自动创建单文件例外")
+    @SaCheckRole("super-admin")
+    @PostMapping("/batch-unignore")
+    public ApiResponseVO<BatchActionResultVO> batchUnignore(@RequestBody MediaBatchActionRequest request) {
+        try {
+            BatchActionResultVO result = mediaIgnoreRuleService.batchUnignore(request == null ? null : request.getIds());
+            return ApiResponseVO.success(result, "已处理 " + result.getAffected() + " 个文件");
+        } catch (Exception e) {
+            return ApiResponseVO.fail("批量取消忽略失败: " + e.getMessage());
+        }
+    }
+
+    @Operation(summary = "批量设为手动未匹配", description = "批量清空匹配绑定并置为手动未匹配状态")
+    @SaCheckRole("super-admin")
+    @PostMapping("/batch-unmatch")
+    public ApiResponseVO<BatchActionResultVO> batchUnmatch(@RequestBody MediaBatchActionRequest request) {
+        try {
+            BatchActionResultVO result = mediaFileService.batchUnmatch(request == null ? null : request.getIds());
+            return ApiResponseVO.success(result, "已处理 " + result.getAffected() + " 个文件");
+        } catch (Exception e) {
+            return ApiResponseVO.fail("批量设为未匹配失败: " + e.getMessage());
         }
     }
 
